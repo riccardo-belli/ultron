@@ -207,12 +207,15 @@ fn non_c_e(app: &str) -> String {
 }
 
 /// Da aggiungere alla domanda finché il foglio o la scena non sono stati toccati.
-const MANCA: &str = "\nAttento: per questa richiesta non hai ancora cambiato niente nel foglio o nella scena. Quello che si vede c'era già prima e non è opera tua. Per un disegno nuovo su un foglio già usato, prima press keys cmd+n e POI: sì. In Blender lavora sulla scena che c'è. Se davanti non c'è un'app da disegno, prima open Paintbrush e POI: sì.";
+const MANCA: &str = "\nAttento: per questa richiesta non hai ancora cambiato niente nel foglio o nella scena. Quello che si vede c'era già prima e non è opera tua. Per un disegno nuovo su un foglio già usato, prima press keys cmd+n e POI: sì. In Blender lavora sulla scena che c'è. Se davanti non c'è un'app da disegno e non ti hanno chiesto Blender, prima open Paintbrush e POI: sì.";
+/// Lo stesso al primo passo, quando lo schermo non si è ancora guardato.
+const SERVE: &str = "\nAttento: qui c'è da cambiare il foglio o la scena, quindi serve un ordine, anche se poco fa hai già fatto qualcosa di simile. Un DI da solo non cambia niente.";
 
 /// La richiesta vuole un segno in un'app da disegno e finora si è solo preparato il terreno. L'autoritratto
-/// vale da qualsiasi app: se Paintbrush non è davanti va ancora aperto.
+/// vale da qualsiasi app: se Paintbrush non è davanti va ancora aperto. Lo stesso «costruisci una casa in Blender».
 fn da_toccare(app: &str, richiesta: &str, fatti: &[String]) -> bool {
-    (mano::app_da_disegno(app) && italiano::vuole_un_segno(richiesta) || italiano::si_ritrae(richiesta)) && !fatti.iter().any(|f| italiano::lascia_un_segno(f, app.eq_ignore_ascii_case("blender")))
+    let blender = app.eq_ignore_ascii_case("blender");
+    ((mano::app_da_disegno(app) || italiano::nomina_il_disegno(richiesta)) && italiano::vuole_un_segno(richiesta) || italiano::si_ritrae(richiesta)) && !fatti.iter().any(|f| italiano::lascia_un_segno(f, blender))
 }
 
 /// Il motore ha mosso qualcosa, anche se non sa dire com'è finita.
@@ -288,6 +291,8 @@ struct Turno {
     da_chiedere: Vec<(String, Riga)>,
     /// Una frase non detta perché il foglio non è ancora stato toccato.
     taciuta: Option<String>,
+    /// Ha fatto qualcosa che non passa dallo schermo: un ricordo, una ricerca, una domanda all'utente.
+    altro: bool,
 }
 
 /// Com'è andata con la memoria.
@@ -1846,6 +1851,9 @@ impl Regia {
         let (mut recuperi, mut sguardi, mut dubbi, mut vuoti) = (0, 0, 0, 0);
         // Una finestra che non si lascia leggere resta quella di prima.
         let mut app_davanti = String::new();
+        if foto.is_none() && italiano::vuole_un_segno(testo) {
+            app_davanti = self.motore.finestre().await.into_iter().next().map_or_else(String::new, |f| f.app);
+        }
         let mut gia: Vec<String> = Vec::new();
         for passo in 0..PASSI {
             if !self.vale(giro) {
@@ -1857,7 +1865,7 @@ impl Regia {
             }
             let manca = da_toccare(&app_davanti, testo, &fatti);
             if manca {
-                domanda += &adatta(MANCA);
+                domanda += &if foto.is_some() { adatta(MANCA) } else { SERVE.into() };
             }
             let mut t = self.ascolta_il_modello(giro, cervello, Domanda { testo: std::mem::take(&mut domanda), immagini: std::mem::take(&mut immagini), ricordo: &ricordo, foto: foto.as_ref(), richiesta: testo, prima: passo == 0, gia: &gia, manca }, da, r).await?;
             if !self.vale(giro) {
@@ -2020,7 +2028,7 @@ impl Regia {
             // Un foglio nuovo, un pannello chiuso, un'app aperta: dopo un passo così manca ancora la cosa chiesta.
             let a_meta_strada = passo > 0 && t.frasi == 0 && fatti.last().is_some_and(|f| italiano::prepara_soltanto(f));
             // Ha dato per fatto un disegno che c'era già prima.
-            let a_vuoto = ancora && !t.poi && t.nota.is_none() && t.guarda.is_none();
+            let a_vuoto = ancora && !t.poi && !t.altro && t.nota.is_none() && t.guarda.is_none();
             if a_vuoto && t.ordinati == 0 {
                 vuoti += 1;
             }
@@ -2193,18 +2201,18 @@ impl Regia {
                             self.dillo(giro, frase, r, da);
                         }
                         t.guarda = Some(tutto || t.guarda == Some(true)) }
-                    Some(Riga::Note(cosa)) => { tenuta = None; t.nota = Some(cosa) }
-                    Some(Riga::Lavoro(compito)) => t.lavori.push(compito),
-                    Some(Riga::Posta(cosa)) => { tenuta = None; t.posta = Some(cosa) }
-                    Some(Riga::Cerca(cosa)) => { tenuta = None; if t.cerca.len() < 3 { t.cerca.push(cosa) } }
-                    Some(Riga::Leggi(indirizzo)) => { tenuta = None; if t.leggi.len() < 3 { t.leggi.push(indirizzo) } }
+                    Some(Riga::Note(cosa)) => { tenuta = None; t.altro = true; t.nota = Some(cosa) }
+                    Some(Riga::Lavoro(compito)) => { t.altro = true; t.lavori.push(compito) }
+                    Some(Riga::Posta(cosa)) => { tenuta = None; t.altro = true; t.posta = Some(cosa) }
+                    Some(Riga::Cerca(cosa)) => { tenuta = None; t.altro = true; if t.cerca.len() < 3 { t.cerca.push(cosa) } }
+                    Some(Riga::Leggi(indirizzo)) => { tenuta = None; t.altro = true; if t.leggi.len() < 3 { t.leggi.push(indirizzo) } }
                     // «Ricordati queste due cose»: a volte il modello pensa a voce alta su un compito che non c'è.
                     Some(Riga::Rifai(nome)) if italiano::parla_di_memoria(d.richiesta) && self.ricordi.lock().compito(&nome).is_none() => {}
                     Some(Riga::Rifai(nome)) => { tenuta = None; t.rifai = Some(nome) }
                     // «Vai su Ansa e impara come si fa»: il compito è questo, e si impara quando è finito.
                     Some(Riga::Impara(nome, quante)) if quante <= 1 && !italiano::solo_da_imparare(d.richiesta) && italiano::parla_di_memoria(d.richiesta) => r.impara = Some(nome),
                     Some(riga @ (Riga::Ricorda(_) | Riga::Dimentica(_) | Riga::Impara(..))) => match self.tieni_a_mente(d.richiesta, riga) {
-                        Tenuto::Fatto => {}
+                        Tenuto::Fatto => t.altro |= italiano::parla_di_memoria(d.richiesta),
                         Tenuto::Invece(frase) => {
                             t.frasi += 1;
                             salta = true;
@@ -2244,7 +2252,9 @@ impl Regia {
             }
         }
         if let Some(frase) = tenuta.take() {
-            if d.manca {
+            // «Dove lo metto?» è una domanda vera. «Ecco l'albero, ti piace?» no.
+            t.altro |= d.manca && frase.trim_end().strip_suffix('?').is_some_and(|f| !f.contains(['.', '!', '?', ':']) && !f.to_lowercase().contains("ecco"));
+            if d.manca && !t.altro {
                 tracing::info!("Non ha ancora toccato il foglio, non lo dico: {}", self.nel_registro(&frase));
                 t.taciuta = Some(frase);
             } else {
@@ -3260,6 +3270,13 @@ mod tests {
         assert!(!da_toccare("Paintbrush", "Disegnami come sei fatto", &fatto("draw 9,16,81,92: 32,14 68,14")));
         assert!(da_toccare("Paintbrush", "Disegnami una casa", &[]));
         assert!(!da_toccare("Google Chrome", "Scorri giù", &[]));
+        assert!(da_toccare("Code", "Costruiscimi una casa in Blender", &[]));
+        assert!(da_toccare("Code", "Costruiscimi una casa in Blender", &fatto("open Blender")));
+        assert!(!da_toccare("Code", "Costruiscimi una casa in Blender", &fatto("build in Blender: una casa")));
+        assert!(!da_toccare("Code", "Rifai la ricerca su Blender", &[]));
+        assert!(da_toccare("Blender", "Aggiungi un altro albero a destra", &[]));
+        assert!(!da_toccare("Blender", "Aggiungi un evento al calendario", &[]));
+        assert!(!da_toccare("Blender", "Rifai la battuta di prima", &[]));
     }
 
     #[test]
