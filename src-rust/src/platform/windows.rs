@@ -729,11 +729,12 @@ impl Native {
     }
     fn info(&self, document: impl Fn(&WindowInfo) -> bool) -> Result<LaunchInfo> {
         let win = unsafe { foreground()? };
-        // With our own bar in use, the window below it is the one that is meant.
+        // With our own bar in use, the window below it is the one that is meant. The same goes for a bubble of
+        // the browser, such as the one that offers to save a password.
         let front = unsafe { GetForegroundWindow() };
         let mut process = 0;
         unsafe { GetWindowThreadProcessId(front, Some(&mut process)) };
-        if front != hwnd(&win) && process != unsafe { GetCurrentProcessId() } {
+        if front != hwnd(&win) && process != win.pid && process != unsafe { GetCurrentProcessId() } {
             return Ok(LaunchInfo::default());
         }
         let read = crate::navigation::is_browser(&win.app) && document(&win);
