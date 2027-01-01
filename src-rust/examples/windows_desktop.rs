@@ -340,8 +340,9 @@ mod live {
                 t.act(&w, &reply, Gesture::Type { text: "Grazie a te".into(), submit: false })?;
                 ensure!(wait(2., || platform::focused_holds(w.pid, "Grazie a te").then_some(())).is_some(), "the new reply did not take the place of the old one");
                 let note = target(&f, "Nota libera")?.clone();
-                t.act(&w, &note, Gesture::Type { text: "città".into(), submit: false })?;
-                ensure!(wait(2., || platform::focused_holds(w.pid, "città").then_some(())).is_some(), "the free note is not there");
+                let words = "Ciao ANNA, ci vediamo alle 9:30: è quasi TUTTO pronto, ok? (Sì, al 50% + IVA) Perché no";
+                t.act(&w, &note, Gesture::Type { text: words.into(), submit: false })?;
+                ensure!(wait(3., || platform::focused_holds(w.pid, words).then_some(())).is_some(), "the free note holds something else: {:?}", t.read()?.spans.iter().map(|s| s.text.clone()).filter(|s| s.contains("nna") || s.contains("NNA")).collect::<Vec<_>>());
                 t.act(&w, target(&f, "Premi qui")?, Gesture::Click)?;
                 ensure!(wait(3., || platform::all_windows().first().filter(|w| w.title.starts_with("Premuto")).map(|_| ())).is_some(), "the title did not change");
                 t.act(&w, target(&f, "Premi qui")?, Gesture::Scroll { lines: -60 })?;
