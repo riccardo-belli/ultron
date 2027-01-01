@@ -545,9 +545,12 @@ pub fn sheet(jpeg: &str) -> Option<(Rect, bool)> {
     let (columns, rows) = (160usize, 120usize);
     // Every pixel counts: a thin line parts two white areas.
     let mut blank = vec![true; columns * rows];
+    let mut brightest = vec![0u8; columns * rows];
     for (x, y, p) in picture.enumerate_pixels() {
+        let at = (y as usize * rows / h as usize) * columns + x as usize * columns / w as usize;
+        brightest[at] = brightest[at].max(p[0]);
         if p[0] < 244 {
-            blank[(y as usize * rows / h as usize) * columns + x as usize * columns / w as usize] = false;
+            blank[at] = false;
         }
     }
     // The largest rectangle under a row of bars, one row at a time.
@@ -576,6 +579,11 @@ pub fn sheet(jpeg: &str) -> Option<(Rect, bool)> {
     let (area, mut left, mut top, mut right, mut bottom) = best;
     if area * 100 < columns * rows * 12 {
         return None;
+    }
+    // The tools above a sheet can be a white of their own, a shade darker, and touch it.
+    let paper = brightest[(top + bottom) / 2 * columns + (left + right) / 2].saturating_sub(4);
+    for (blank, bright) in blank.iter_mut().zip(&brightest) {
+        *blank &= *bright >= paper;
     }
     // A drawing parts the white of the sheet. The piece around it reaches the edges of the sheet, and what
     // lies between is a few thin lines. A white window around a grey desk has much more in between.
@@ -670,6 +678,16 @@ mod window_rules {
         let (s, used) = sheet(&base64::engine::general_purpose::STANDARD.encode(bytes.into_inner())).unwrap();
         assert!(!used && (s.x - 25.0).abs() < 1.6 && (s.w - 50.0).abs() < 1.6, "a white window around the sheet is not the sheet: {s:?}");
         assert!(sheet("no").is_none());
+        // Paint on Windows: the tools are almost white and lie right on the sheet.
+        let tools = image::RgbImage::from_fn(1000, 600, |x, y| image::Rgb(match (x, y) {
+            (_, 0..80) if x % 40 > 4 || y % 30 > 4 => [246; 3],
+            (4..600, 80..470) => [255; 3],
+            _ => [205; 3],
+        }));
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(tools).write_to(&mut bytes, image::ImageFormat::Jpeg).unwrap();
+        let (s, used) = sheet(&base64::engine::general_purpose::STANDARD.encode(bytes.into_inner())).unwrap();
+        assert!(!used && (s.y - 13.3).abs() < 1.7 && (s.w - 59.6).abs() < 1.7, "the tools are not part of the sheet: {s:?} {used}");
     }
     #[test]
     fn a_maximized_window_with_an_invisible_frame_is_still_captured() {

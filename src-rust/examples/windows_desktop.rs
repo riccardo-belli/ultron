@@ -220,14 +220,15 @@ mod live {
             Native.window_action("center", None)?;
             Ok(format!("{left:?} {full:?}"))
         });
-        t.run("paint", |_| {
+        t.run("paint", |t| {
+            let keep = |name: &str, f: &Frame| std::fs::write(t.folder.join(name), base64::engine::general_purpose::STANDARD.decode(&f.jpeg).unwrap_or_default());
             Native.open_app("Paint")?;
             let w = window("Paint")?;
             Native.window_action("maximize", None)?;
             thread::sleep(Duration::from_millis(2500));
             let f = Native.observe(true)?;
+            keep("paint-blank.jpg", &f)?;
             let (sheet, used) = platform::sheet(&f.jpeg).context("no sheet found in the picture")?;
-            ensure!(!used, "the sheet is not blank");
             let w = window("Paint").unwrap_or(w);
             let b = w.bounds;
             let on = |x: f64, y: f64| (b.x + b.w * (sheet.x + sheet.w * x) / 100., b.y + b.h * (sheet.y + sheet.h * y) / 100.);
@@ -240,9 +241,12 @@ mod live {
             platform::draw(&w, &house, &|| true)?;
             thread::sleep(Duration::from_millis(400));
             let after = Native.observe(true)?;
+            keep("paint-drawn.jpg", &after)?;
             let drawn = platform::sheet(&after.jpeg).context("the sheet is gone")?;
             ensure!(drawn.1, "nothing was drawn: {drawn:?}");
+            t.picture("paint-drawn-screen");
             platform::press(&w, &[Press::Key { code: 6, flags: CTRL }], &|| true)?;
+            ensure!(!used, "the sheet was not blank: {sheet:?}");
             Ok(format!("sheet {sheet:?}, {} targets, {} ms", f.targets.len(), f.clocks.ax_scan))
         });
         for browser in ["Microsoft Edge", "Google Chrome", "Firefox"] {
