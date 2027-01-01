@@ -35,9 +35,9 @@ const FORME = (() => {
     },
     // Punti, più piccoli verso fuori.
     marco({ ctx, n, da, a, forza, giro, spesso, luce }) {
-      const file = spesso > 1 ? 3 : 5, salto = spesso > 1 ? 3 : 2, grande = spesso > 1 ? 1.5 : .85;
-      for (let i = 0; i < n; i += salto) {
-        const g = i / n * GIRO + giro, x = Math.cos(g), y = Math.sin(g);
+      const file = spesso > 1 ? 3 : 5, raggi = spesso > 2 ? 9 : spesso > 1 ? 14 : n / 2, grande = spesso > 2 ? 2 : spesso > 1 ? 1.5 : .85;
+      for (let b = 0; b < raggi; b++) {
+        const i = Math.round(b / raggi * n) % n, g = b / raggi * GIRO + giro, x = Math.cos(g), y = Math.sin(g);
         for (let k = 0; k < file; k++) {
           const r = da[i] + (a[i] - da[i]) * k / (file - 1);
           ctx.globalAlpha = forza[i] * luce * (1 - k / file * .5);

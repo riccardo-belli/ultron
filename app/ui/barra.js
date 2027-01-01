@@ -4,7 +4,7 @@ const $ = (id) => document.getElementById(id);
 const radice = document.documentElement;
 const calmo = matchMedia('(prefers-reduced-motion: reduce)');
 
-let stato = 'avvio', livello = 0, ascolto = false, sparisce = 0, aperto = false;
+let decisione = '', stato = 'avvio', livello = 0, ascolto = false, sparisce = 0, aperto = false;
 let sopra = false, uscita = 0, ultima = performance.now();
 
 function invito() {
@@ -140,6 +140,7 @@ async function riempi() {
   tassello('t-voce', !c.muta, c.muta ? 'Muta, scrive e basta' : c.voce || 'Accesa');
   const { posta, calendario } = c.collegati;
   tassello('t-posta', posta || calendario, posta && calendario ? 'Collegate, sola lettura' : posta ? 'Solo le mail' : calendario ? 'Solo l’agenda' : c.mancata ? 'Non si collega' : c.posta ? 'Si collega' : 'Non collegate');
+  decisione = c.decisione;
   tassello('t-decisione', c.decisione === 'acceso', { acceso: 'Acceso', credito: 'Manca il credito', chiave: 'Manca la chiave', prova: 'Controllo', scelta: 'Spento, sceglie Claude' }[c.decisione] ?? 'Non risponde');
   $('elenchi').replaceChildren();
   const di = (testo) => { centro(false); invoke('invia', { testo }); };
@@ -213,7 +214,7 @@ $('microfono').addEventListener('click', () => invoke('microfono'));
 $('t-microfono').addEventListener('click', () => invoke('microfono'));
 $('t-voce').addEventListener('click', () => invoke('muta').then(riempi));
 $('t-posta').addEventListener('click', () => { invoke('ricollega'); setTimeout(riempi, 400); setTimeout(riempi, 9000); });
-$('t-decisione').addEventListener('click', () => { if ($('t-decisione').getAttribute('aria-pressed') === 'false') { centro(false); invoke('credito'); } });
+$('t-decisione').addEventListener('click', () => { if ($('t-decisione').getAttribute('aria-pressed') === 'false') { centro(false); invoke(['chiave', 'scelta'].includes(decisione) ? 'prepara_ultron' : 'credito'); } });
 $('cambia-voce').addEventListener('click', () => { centro(false); invoke('scegli_voce'); });
 $('esci').addEventListener('click', () => invoke('esci'));
 $('stop').addEventListener('click', () => invoke('ferma'));

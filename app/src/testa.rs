@@ -133,7 +133,11 @@ impl Brain for Testa {
         {
             return Ok(Pick { choice: "step_complete".into(), ..certo(&Target::default()) });
         }
-        if let Some(preciso) = crate::elenco::rispondi_scelto(&passo.goal, schermo) {
+        // Il «Mi piace» di un commento ha un nome più lungo di quello dell'ordine.
+        if passo.goal.starts_with("Observe only. Verify this completed goal: Click \"Mi piace\" below \"") && prima.is_some_and(crate::elenco::e_mi_piace) {
+            return Ok(Pick { choice: "step_complete".into(), ..certo(&Target::default()) });
+        }
+        if let Some(preciso) = crate::elenco::rispondi_scelto(&passo.goal, schermo).or_else(|| crate::elenco::mi_piace_scelto(&passo.goal, schermo)).or_else(|| crate::elenco::numerato(&passo.goal, schermo)) {
             let t = preciso.context("Missing or ambiguous control")?;
             return Ok(certo(t));
         }

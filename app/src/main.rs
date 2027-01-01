@@ -124,11 +124,21 @@ fn credito(regia: State<'_, Pronta>) {
 /// La pagina per scegliere la voce vive per conto suo, perché riaccende Ultron.
 #[tauri::command]
 fn scegli_voce() {
+    apri_a_parte(voci::PAGINA);
+}
+
+fn apri_a_parte(quale: &str) {
     let niente = std::process::Stdio::null;
-    let aperta = std::env::current_exe().and_then(|io| std::process::Command::new(io).arg(voci::PAGINA).current_dir(sistema::radice()).stdin(niente()).stdout(niente()).stderr(niente()).spawn());
+    let aperta = std::env::current_exe().and_then(|io| std::process::Command::new(io).arg(quale).current_dir(sistema::radice()).stdin(niente()).stdout(niente()).stderr(niente()).spawn());
     if let Err(e) = aperta {
-        tracing::warn!("La pagina delle voci non si apre: {e}");
+        tracing::warn!("{quale} non si apre: {e}");
     }
+}
+
+/// La finestra delle chiavi, per conto suo come la pagina delle voci.
+#[tauri::command]
+fn prepara_ultron() {
+    apri_a_parte(voci::PREPARA);
 }
 
 #[tauri::command]
@@ -289,7 +299,7 @@ fn main() {
     let pronta: Pronta = Arc::default();
     let esito = tauri::Builder::default()
         .manage(Arc::clone(&pronta))
-        .invoke_handler(tauri::generate_handler![foto, invia, microfono, ferma, conferma, zone, restituisci, centro, dimentica, via_la_storia, muta, ricollega, credito, scegli_voce, esci])
+        .invoke_handler(tauri::generate_handler![foto, invia, microfono, ferma, conferma, zone, restituisci, centro, dimentica, via_la_storia, muta, ricollega, credito, scegli_voce, prepara_ultron, esci])
         .setup(move |app| {
             // Senza icona nel Dock: solo così la barra sta sopra le app a schermo intero.
             #[cfg(target_os = "macos")]

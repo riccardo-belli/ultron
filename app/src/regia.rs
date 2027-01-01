@@ -3,7 +3,7 @@
 
 use crate::cervello::{Collegati, Cervello, Riga, Squadra};
 use crate::elenco;
-use crate::italiano::{self, Azione};
+use crate::italiano::{self, Azione, QualeCommento};
 use crate::lavori::{self, Lavoro, Punto};
 use crate::mano::{self, Gesto, Modello, Pezzo};
 use crate::motore::{self, Esito, Motore};
@@ -129,6 +129,10 @@ pub struct Regia {
     interrotto: Mutex<Option<(Instant, String)>>,
     /// L'ultima risposta scritta sotto un commento.
     scritta: Mutex<Option<Risposta>>,
+    /// L'ultimo commento di cui si è parlato, autore e parole: «mettigli mi piace» è per lui.
+    in_discorso: Mutex<Option<(String, String)>>,
+    /// L'ultimo «Mi piace» messo: premerlo di nuovo lo toglierebbe.
+    piaciuto: Mutex<Option<(String, String, Instant)>>,
     /// Quando è partita l'ultima: un altro «mandala» subito dopo parla di quella, non di una bozza altrui.
     mandata: Mutex<Option<Instant>>,
     /// Chi riceve la risposta che si sta per mandare, da dire nella domanda.
@@ -529,7 +533,7 @@ pub fn vuol_dire_si(valore: &str) -> bool {
 
 /// Un ordine per il registro dopo aver letto la posta: che cosa si è fatto, senza le parole.
 fn oscurato(ordine: &str) -> String {
-    const CAPI: &[&str] = &["draw", "click at", "press keys", "trash file", "list folder", "open file", "search google for", "search youtube for", "search", "read comments", "read", "ask mail", "ask notes", "go to", "youtube", "paste", "play", "type", "reply to comment"];
+    const CAPI: &[&str] = &["draw", "click at", "press keys", "trash file", "list folder", "open file", "search google for", "search youtube for", "search", "read comments", "read", "ask mail", "ask notes", "go to", "youtube", "paste", "play", "type", "reply to comment", "like comment"];
     let basso = ordine.to_lowercase();
     CAPI.iter().find(|c| basso.starts_with(**c)).map_or_else(|| basso.split([' ', '"', '«']).next().unwrap_or_default().chars().take(20).collect(), |c| (*c).to_owned())
 }
@@ -625,6 +629,8 @@ impl Regia {
             interrotto: Mutex::default(),
             scritta: Mutex::default(),
             mandata: Mutex::default(),
+            in_discorso: Mutex::default(),
+            piaciuto: Mutex::default(),
             a_chi: Mutex::default(),
             scaduto: AtomicBool::new(false),
             interruzione: Mutex::default(),
@@ -1311,10 +1317,18 @@ impl Regia {
         }
         if let Some(quanti) = basso.strip_prefix("read comments").or_else(|| basso.strip_prefix("read the comments")) {
             let quanti = quanti.split(' ').find_map(|p| p.parse().ok()).unwrap_or(5).clamp(1, 12);
-            if !self.su_un_video().await {
-                return Some(Ok(Esito { frase: Some("Davanti non c'è un video di YouTube.".into()), ..Esito::default() }));
+            if !self.fra_i_commenti().await {
+                return Some(Ok(Esito { frase: Some("Davanti non ci sono commenti di YouTube.".into()), ..Esito::default() }));
             }
             return Some(self.raccogli_commenti(giro, quanti).await.and_then(letto));
+        }
+        if let Some(quale) = basso.strip_prefix("like comment") {
+            if !self.fra_i_commenti().await {
+                return Some(Ok(Esito { frase: Some("Davanti non ci sono commenti di YouTube.".into()), ..Esito::default() }));
+            }
+            let quale = quale.trim().trim_matches('"');
+            let quale = quale.parse().map_or_else(|_| QualeCommento::Nome(quale.trim_start_matches('@').to_owned(), None), QualeCommento::Numero);
+            return Some(self.metti_mi_piace(giro, &quale).await);
         }
         None
     }
@@ -1871,7 +1885,7 @@ impl Regia {
         if let Some(numero) = italiano::numero_del_video(testo) && self.apri_video(giro, numero, true, r, da).await? {
             return Ok(());
         }
-        if self.su_un_video().await {
+        if self.fra_i_commenti().await {
             if let Some(quanti) = italiano::leggi_commenti(testo) {
                 self.dillo(giro, "Leggo i commenti.".into(), r, da);
                 let esito = self.agisci(giro, Azione::Ordine(format!("read comments {quanti}")), r).await?;
@@ -1897,8 +1911,18 @@ impl Regia {
                 self.dillo(giro, "Non vedo una risposta pronta da mandare.".into(), r, da);
                 return Ok(());
             }
+            let piace = italiano::mi_piace_al_commento(testo);
             if let Some(manda) = italiano::risposta_a_un_commento(testo) {
-                return self.rispondi_a_un_commento(giro, testo, manda, r, da).await;
+                return self.rispondi_a_un_commento(giro, testo, manda, piace, r, da).await;
+            }
+            // «Mettigli mi piace» senza aver parlato di nessuno: decide il modello, che vede la pagina.
+            if let Some(quale) = piace.filter(|q| *q != QualeCommento::Stesso || self.in_discorso.lock().is_some()) {
+                self.dillo(giro, "Metto mi piace.".into(), r, da);
+                let esito = self.agisci_sul_mi_piace(giro, &quale, r).await?;
+                if let Some(frase) = esito.frase {
+                    self.dillo(giro, frase, r, da);
+                }
+                return Ok(());
             }
         }
         self.conversa(giro, testo, Inizio::Domanda, da, r).await
@@ -2060,11 +2084,11 @@ impl Regia {
             let mut speciale = None;
             if let Some(ordine) = t.speciale.take() {
                 if ordine.starts_with("reply to comment") || ordine.starts_with("more comments") {
-                    if !self.su_un_video().await {
-                        self.dillo(giro, "So rispondere solo ai commenti di YouTube.".into(), r, da);
+                    if !self.fra_i_commenti().await {
+                        self.dillo(giro, "So rispondere solo ai commenti di YouTube, sotto un video o nella pagina Commenti di Studio.".into(), r, da);
                         return Ok(());
                     }
-                    return self.rispondi_a_un_commento(giro, testo, false, r, da).await;
+                    return self.rispondi_a_un_commento(giro, testo, false, italiano::mi_piace_al_commento(testo), r, da).await;
                 }
                 match self.il_video_giusto(giro, &ordine, r, da).await? {
                     Video::Aperto => speciale = Some("il video è aperto"),
@@ -2811,7 +2835,7 @@ impl Regia {
         if letti.is_empty() {
             return Ok("In questa pagina non si vedono commenti.".into());
         }
-        Ok(format!("Commenti sotto il video, dall'alto. Ripetili con parole brevi, dicendo chi li ha scritti:\n{}", letti.iter().take(quanti).enumerate().map(|(i, (a, t))| format!("{}. {a}: {t}", i + 1)).collect::<Vec<_>>().join("\n")))
+        Ok(format!("Commenti in vista, dall'alto. Ripetili con parole brevi, dicendo chi li ha scritti:\n{}", letti.iter().take(quanti).enumerate().map(|(i, (a, t))| format!("{}. {a}: {t}", i + 1)).collect::<Vec<_>>().join("\n")))
     }
 
     /// Ferma o fa ripartire il video della pagina con il pulsante del suo lettore: il tasto della musica
@@ -2849,6 +2873,83 @@ impl Regia {
         self.motore.davanti().await.is_ok_and(|d| d.indirizzo.contains("youtube.com/watch"))
     }
 
+    /// Un video di YouTube, oppure la pagina Commenti di Studio.
+    async fn fra_i_commenti(&self) -> bool {
+        self.motore.davanti().await.is_ok_and(|d| elenco::ha_commenti(&d.indirizzo))
+    }
+
+    /// Il commento chiesto, scorrendo se non è in vista. Vuoto quando non si trova.
+    async fn trova_il_commento(&self, giro: u64, quale: &QualeCommento) -> Result<Option<(String, String)>> {
+        let in_discorso = self.in_discorso.lock().clone();
+        for passo in 0..7 {
+            let vista = self.motore.guarda().await?;
+            if !self.vale(giro) || self.lasciato() {
+                return Ok(None);
+            }
+            let commenti: Vec<elenco::Commento> = elenco::commenti(&vista).into_iter().filter(|c| c.rispondi.is_some()).collect();
+            tracing::info!("Commenti in vista: {}, con il mi piace: {}", commenti.len(), commenti.iter().filter(|c| c.mi_piace.is_some()).count());
+            if let Some(c) = elenco::scegli_commento(&commenti, quale, in_discorso.as_ref()) {
+                return Ok(Some((c.autore.clone(), c.testo.clone())));
+            }
+            // Un numero vale per quello che si vede: con dei commenti davanti non si va a cercarlo altrove.
+            if passo == 6 || (matches!(quale, QualeCommento::Numero(_) | QualeCommento::Ultimo) && !commenti.is_empty()) {
+                break;
+            }
+            self.esegui(giro, "scroll down").await.map(|_| ()).or_else(|e| if e.to_string().contains("changed during capture") { Ok(()) } else { Err(e) })?;
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+        Ok(None)
+    }
+
+    /// Trova il commento e preme il suo «Mi piace», una volta sola: la seconda lo toglierebbe.
+    async fn metti_mi_piace(&self, giro: u64, quale: &QualeCommento) -> Result<Esito> {
+        let dice = |frase: String| Ok(Esito { frase: Some(frase), ..Esito::default() });
+        let Some((autore, testo)) = self.trova_il_commento(giro, quale).await? else {
+            return if self.vale(giro) && !self.lasciato() { dice("Quel commento qui non lo vedo.".into()) } else { Ok(Esito::default()) };
+        };
+        *self.in_discorso.lock() = Some((autore.clone(), testo.clone()));
+        if self.piaciuto.lock().as_ref().is_some_and(|(a, t, q)| *a == autore && elenco::stesso_testo(t, &testo) && q.elapsed() < Duration::from_secs(600)) {
+            return dice(format!("A {} l'ho già messo.", italiano::nome_parlato(&autore)));
+        }
+        for _ in 0..5 {
+            let vista = self.motore.guarda().await?;
+            if !self.vale(giro) || self.lasciato() {
+                return Ok(Esito::default());
+            }
+            let Some(nome) = elenco::nome_di(&vista, &autore, &testo) else { break };
+            if elenco::quel_commento(&vista, &nome).is_none_or(|c| c.mi_piace.is_none()) {
+                self.esegui(giro, "scroll down a bit").await.map(|_| ()).or_else(|e| if e.to_string().contains("changed during capture") { Ok(()) } else { Err(e) })?;
+                continue;
+            }
+            let esito = self.esegui(giro, &format!("Click \"Mi piace\" below \"{nome}\"")).await;
+            // Il pulsante che si accende non sempre basta al motore come prova: se il clic è partito è fatto.
+            let premuto = match &esito {
+                Ok(e) => e.verificato,
+                Err(e) => partito(e),
+            };
+            if premuto {
+                *self.piaciuto.lock() = Some((autore.clone(), testo, Instant::now()));
+                return Ok(Esito { verificato: true, frase: None, letto: None });
+            }
+            return esito;
+        }
+        dice(format!("Il mi piace sotto il commento di {} da qui non lo vedo.", italiano::nome_parlato(&autore)))
+    }
+
+    /// «Metti mi piace al secondo commento», con il risultato detto a voce.
+    async fn agisci_sul_mi_piace(&self, giro: u64, quale: &QualeCommento, r: &mut Resoconto) -> Result<Esito> {
+        self.agisce.store(true, SeqCst);
+        self.aggiorna();
+        let esito = self.metti_mi_piace(giro, quale).await?;
+        r.ordini.push("like comment".into());
+        r.verificato = Some(esito.verificato);
+        if !esito.verificato || esito.frase.is_some() {
+            return Ok(esito);
+        }
+        let a_chi = self.in_discorso.lock().as_ref().map(|(a, _)| italiano::nome_parlato(a).to_owned()).unwrap_or_default();
+        Ok(Esito { frase: Some(format!("Messo, al commento di {a_chi}.")), ..esito })
+    }
+
     /// Scorre fino al primo commento. Vuoto quando non ce ne sono.
     async fn vai_ai_commenti(&self, giro: u64, r: &mut Resoconto) -> Result<Option<Frame>> {
         for _ in 0..12 {
@@ -2875,7 +2976,8 @@ impl Regia {
 
     /// Arriva ai commenti, fa scrivere la risposta a Claude, apre il riquadro di quel commento e ce la
     /// mette. Mandarla è un altro clic, che chiede sempre conferma.
-    async fn rispondi_a_un_commento(&self, giro: u64, testo: &str, manda: bool, r: &mut Resoconto, da: Instant) -> Result<()> {
+    /// Con `piace` ci mette anche un «Mi piace»: a quello stesso commento, se non ne ha detto un altro.
+    async fn rispondi_a_un_commento(&self, giro: u64, testo: &str, manda: bool, piace: Option<QualeCommento>, r: &mut Resoconto, da: Instant) -> Result<()> {
         self.dillo(giro, "Leggo i commenti.".into(), r, da);
         let Some(mut vista) = self.vai_ai_commenti(giro, r).await? else {
             self.dillo(giro, "Non vedo commenti in questa pagina.".into(), r, da);
@@ -2891,7 +2993,7 @@ impl Regia {
                     Scrivi una riga sola, senza DI: FAI: reply to comment <numero> \"<testo>\"\n\
                     Il numero è quello del commento che l'utente intende, anche se il nome è sentito male o detto a metà. Se ha detto lui che cosa rispondere scrivi quello e basta, senza aggiungere altri fatti. Se non l'ha detto scrivi tu: \
                     una o due frasi nella lingua del commento, in prima persona, come le scriverebbe chi ha fatto il video, sul punto preciso del commento. Il video non lo hai visto: non scrivere che cosa mostra, che cosa dice o come è stato fatto. Di chi l'ha fatto sai solo quello che c'è qui: non inventare che cosa ha fatto, che cosa pensa, prezzi o promesse. Se il commento chiede una cosa che non sai, ringrazia per la domanda e chiedi un dettaglio. \
-                    Fra le virgolette va solo la risposta da pubblicare, senza avvertenze, senza emoji, senza trattini lunghi e senza la virgola prima di «e», «o», «ma».\n\
+                    Fra le virgolette va solo la risposta da pubblicare, senza avvertenze, senza emoji, senza trattini lunghi e senza la virgola prima di «e», «o», «ma». Se l'utente chiede anche di mettere mi piace, quello è già a posto: nella risposta non se ne parla.\n\
                     Se il commento chiesto non è fra questi, o l'utente ha fatto un nome e nessun autore gli somiglia, non sceglierne un altro: FAI: more comments\nSe non si capisce a chi rispondere: un solo DI con la domanda.{}", format!("{}\nRichiesta: {testo}", self.contesto(testo).await),
                     e_questo.map_or_else(String::new, |n: usize| format!("\nIl commento di cui parla l'utente è il numero {n}: rispondi a quello.")));
                 let (righe, mut arrivi) = mpsc::unbounded_channel();
@@ -2942,6 +3044,16 @@ impl Regia {
             self.dillo(giro, "Quel commento non lo trovo.".into(), r, da);
             return Ok(());
         };
+        *self.in_discorso.lock() = Some((risposta.autore.clone(), risposta.commento.clone()));
+        if let Some(quale) = piace {
+            let esito = self.agisci_sul_mi_piace(giro, &quale, r).await?;
+            if !self.vale(giro) || self.lasciato() {
+                return Ok(());
+            }
+            if let Some(frase) = esito.frase {
+                self.dillo(giro, frase, r, da);
+            }
+        }
         self.scrivi_la_risposta(giro, risposta, r, da).await
     }
 
@@ -3068,7 +3180,9 @@ impl Regia {
             if !self.vale(giro) {
                 return Ok(());
             }
-            if elenco::nome_di(&vista, &commento.autore, &commento.testo).is_some_and(|n| elenco::riquadro_di(&vista, &n).is_none()) {
+            // In Studio, con il filtro sui commenti senza risposta, quello appena risposto può sparire.
+            let sparito = elenco::in_studio(&vista) && elenco::aperte(&vista) == 0;
+            if sparito || elenco::nome_di(&vista, &commento.autore, &commento.testo).is_some_and(|n| elenco::riquadro_di(&vista, &n).is_none()) {
                 *self.scritta.lock() = None;
                 *self.mandata.lock() = Some(Instant::now());
                 r.verificato = Some(true);

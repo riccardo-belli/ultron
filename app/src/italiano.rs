@@ -775,9 +775,75 @@ pub fn risposta_a_un_commento(detto: &str) -> Option<bool> {
     }
     // «Senza mandarla» e «non la inviare» fermano l'invio. «Che non sono d'accordo» è la risposta.
     let fermo = (0..parole.len()).any(|i| ["senza", "non"].contains(&parole[i]) && parole[i + 1..].iter().take(2).any(|p| ["mand", "invi", "pubblic"].iter().any(|v| p.starts_with(v))));
-    let bozza = fermo || ha(&["bozza"]) || (!parole[0].starts_with("rispond") && parole.iter().any(|p| p.starts_with("prepar") || p.starts_with("scriv")));
+    // «E quindi risposta»: senza un verbo non si pubblica niente.
+    let inizi = ["rispond", "replic", "prepar", "scriv", "gener", "crea", "invent", "manda", "invia", "pubblic", "metti", "lascia", "butta", "pensa", "trova"];
+    let interi = ["fa", "fai", "fammi", "fare", "facciamo", "da", "dai", "dagli", "dalle", "voglio", "vorrei", "serve"];
+    if !parole.iter().any(|p| interi.contains(p) || inizi.iter().any(|v| p.starts_with(v))) {
+        return None;
+    }
+    let bozza = fermo || ha(&["bozza"]) || (!parole[0].starts_with("rispond") && parole.iter().any(|p| ["prepar", "scriv", "gener", "crea", "invent"].iter().any(|v| p.starts_with(v))));
     let poi = [" e mandala", " e inviala", " e pubblicala", " poi mandala", " poi inviala", " poi pubblicala"].iter().any(|c| testo.contains(c));
     Some(!bozza || poi)
+}
+
+/// Il commento a cui mettere «Mi piace».
+#[derive(Clone, Debug, PartialEq)]
+pub enum QualeCommento {
+    /// Contato dall'alto, fra quelli in vista.
+    Numero(usize),
+    Ultimo,
+    /// La persona nominata e, se l'ha detto, quale dei commenti in vista.
+    Nome(String, Option<usize>),
+    /// «Mettigli mi piace»: quello di cui si sta parlando.
+    Stesso,
+}
+
+/// «Metti mi piace al secondo commento», «Lascia un like a Davide», «Rispondi a Davide e mettigli mi piace».
+pub fn mi_piace_al_commento(detto: &str) -> Option<QualeCommento> {
+    let testo = plain(detto).replace("mipiace", "mi piace").replace("mi piaci ", "mi piace ");
+    let parole: Vec<&str> = testo.split(' ').collect();
+    let qui = (0..parole.len()).find(|i| ["like", "laic"].contains(&parole[*i]) || (parole[*i] == "mi" && parole.get(i + 1) == Some(&"piace")))?;
+    let fine = qui + if parole[qui] == "mi" { 2 } else { 1 };
+    // Il verbo sta prima, a poche parole: «mettigli anche un mi piace». «Che mi piace» dentro una risposta no.
+    let verbo = (qui.saturating_sub(4)..qui).rev().find(|i| ["mett", "lasci", "aggiung", "piazz"].iter().any(|v| parole[*i].starts_with(v)) || ["dai", "dagli", "dalle", "dare", "clicca", "premi"].contains(&parole[*i]))?;
+    let altro = |p: &&str| ["non", "senza", "togli", "togliere", "leva", "che", "rispondi"].contains(p);
+    if parole[verbo.saturating_sub(2)..qui].iter().any(altro) {
+        return None;
+    }
+    // Quello che c'è dopo, fino alla richiesta che segue.
+    let coda: Vec<&str> = parole[fine..].iter().copied().take_while(|p| !["rispond", "scriv", "mand", "dicend", "digli", "dille"].iter().any(|v| p.starts_with(v))).collect();
+    let commento = coda.iter().any(|p| p.starts_with("comment"));
+    if coda.iter().any(|p| ["tutti", "ogni", "primi", "ultimi", "entrambi"].contains(p)) || (!commento && coda.iter().any(|p| ["video", "canale", "post", "foto", "reel", "canzone", "brano", "storia", "playlist", "messaggio"].contains(p))) {
+        return None;
+    }
+    let numero = coda.iter().find_map(|p| NUMERI.iter().position(|n| n == p).map(|i| i + 1))
+        .or_else(|| coda.iter().position(|p| *p == "numero").and_then(|i| coda.get(i + 1)?.parse().ok())).filter(|n| *n >= 1);
+    // I nomi si riconoscono dalla maiuscola: si rileggono nella frase com'è stata trascritta.
+    let intere: Vec<&str> = detto.split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|p| !p.is_empty()).collect();
+    let nome = intere.iter().position(|p| ["piace", "like", "mipiace"].contains(&plain(p).as_str())).and_then(|da| {
+        let resto = &intere[da + 1..];
+        (0..resto.len()).take(coda.len()).find(|i| ["a", "ad", "di", "da"].contains(&resto[*i]) && resto.get(i + 1).is_some_and(|n| n.chars().next().is_some_and(char::is_uppercase) && !["YouTube", "Studio"].contains(n))).map(|i| resto[i + 1].to_owned())
+    });
+    if let Some(nome) = nome {
+        return Some(QualeCommento::Nome(nome, numero));
+    }
+    if commento || coda.is_empty() || numero.is_some() {
+        if let Some(n) = numero {
+            return Some(QualeCommento::Numero(n));
+        }
+        // «All'ultimo» qui è una parola sola.
+        if coda.iter().any(|p| p.ends_with("ultimo")) {
+            return Some(QualeCommento::Ultimo);
+        }
+    }
+    let a_lui = ["mettigli", "mettile", "mettili", "mettiglielo", "dagli", "dalle", "lasciagli", "lasciale", "aggiungigli"].contains(&parole[verbo]);
+    (commento || a_lui).then_some(QualeCommento::Stesso)
+}
+
+/// Il commento è della persona con quel nome: 2 quando è proprio quello, 1 quando gli somiglia, 0 altrimenti.
+pub fn somiglia_a_chi(nome: &str, autore: &str) -> u8 {
+    let frase = format!("Rispondi a {nome}");
+    if nome_preciso(&frase, autore) { 2 } else { u8::from(e_di_chi_ha_detto(&frase, autore)) }
 }
 
 /// «Mandala», «Ok, pubblica la risposta»: riguarda la risposta già scritta.
@@ -809,7 +875,11 @@ pub fn nome_parlato(autore: &str) -> &str {
 /// Il nome detto dall'utente: «Rispondi a Marco che…», «Rispondi al commento di Anna». La trascrizione
 /// scrive i nomi con la maiuscola, «a quello che chiede il prezzo» no.
 pub fn nome_chiesto(detto: &str) -> Option<&str> {
-    let mut parole = detto.split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|p| !p.is_empty()).skip_while(|p| !["rispo", "comme", "repli"].iter().any(|v| p.to_lowercase().starts_with(v))).peekable();
+    // «Metti mi piace ad Anna e rispondi a Marco»: si parte da «rispondi», se c'è.
+    let risponde = |p: &str| ["rispondi", "risposta", "repli"].iter().any(|v| p.to_lowercase().starts_with(v));
+    let parole = || detto.split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|p| !p.is_empty());
+    let c_e = parole().any(risponde);
+    let mut parole = parole().skip_while(|p| if c_e { !risponde(p) } else { !["rispo", "comme", "repli"].iter().any(|v| p.to_lowercase().starts_with(v)) }).peekable();
     while let Some(p) = parole.next() {
         if ["a", "ad", "per", "di", "da"].contains(&p) && let Some(n) = parole.peek() && n.chars().next().is_some_and(char::is_uppercase) {
             return Some(n);
@@ -1170,6 +1240,7 @@ pub fn cambia_voce(detto: &str, nomi: &[String]) -> Option<(QualeVoce, Option<St
     const DI_SEMPRE: &[&str] = &["tua", "solita", "sempre"];
     const DI_PRIMA: &[&str] = &["prima", "precedente", "vecchia", "altra"];
     const POI: &[&str] = &["e", "ed", "poi"];
+    const A_QUALCUNO: &[&str] = &["rispondi", "rispondere", "rispondimi", "rispondermi"];
     let verbo = |p: &str| [CAMBIA, PARLA, TORNA, USA].iter().any(|v| v.contains(&p));
     // Le parole con il punto in cui cominciano, per ritrovare il resto della frase com'è stato detto.
     let mut parole: Vec<(usize, String)> = Vec::new();
@@ -1195,41 +1266,49 @@ pub fn cambia_voce(detto: &str, nomi: &[String]) -> Option<(QualeVoce, Option<St
     let di_voce = |p: &str| p == "mia" || [DI_PARTENZA, DI_SEMPRE, DI_PRIMA].iter().any(|v| v.contains(&p));
     // Un'altra frase comincia dopo una «e» o un segno.
     let stacca = |i: usize| i > 0 && (POI.contains(&parola(i)) || POI.contains(&parola(i - 1)) || detto[parole[i - 1].0..parole[i].0].contains([',', '.', ';', ':', '!', '?']));
-    // «E rispondi a Marco» è un'altra richiesta, «e usa la mia» e «per favore» no.
-    let ancora_la_voce = |da: usize| {
-        let (mut i, mut segno, mut ordine) = (da, false, false);
+    // «E rispondi a Marco» è un'altra richiesta, «e usa la mia» e «per favore» no: di queste due solo la prima
+    // dice una voce. Un nome da solo basta finché una voce non è stata detta: «cambia voce, metti Marco».
+    let ancora_la_voce = |da: usize, gia: bool| {
+        let (mut i, mut segno, mut ordine, mut nome, mut persona) = (da, false, false, false, false);
         while i < parole.len() && (i == da || !stacca(i)) {
             let p = parola(i);
             if let Some((lungo, _)) = nome_a(i) {
-                ordine = true;
+                (ordine, nome) = (true, true);
                 i += lungo;
                 continue;
             }
             if !(LEGA.contains(&p) || verbo(p) || di_voce(p)) {
-                return false;
+                return None;
             }
+            persona |= A_QUALCUNO.contains(&p) || PARLA.contains(&p);
             segno |= ["voce", "voci", "quella"].contains(&p) || di_voce(p) && !DI_PRIMA.contains(&p);
             ordine |= verbo(p);
             i += 1;
         }
-        segno || !ordine
+        let voce = segno || nome && !gia && !persona;
+        (voce || !ordine).then_some(voce)
     };
     let mut i = (0..parole.len()).find(|i| !INIZIO.contains(&parola(*i)))?;
-    let nega = NEGA.contains(&parola(i));
+    let mut nega = NEGA.contains(&parola(i));
     if nega {
         i += 1;
     } else if !verbo(parola(i)) {
         return None;
     }
-    let (inizio, primo) = (i, parola(i));
+    let (inizio, mut primo) = (i, parola(i));
     let (mut quale, mut resto): (Option<QualeVoce>, Option<String>) = (None, None);
     while i < parole.len() {
         let p = parola(i);
         if stacca(i) && (quale.is_some() || CAMBIA.contains(&primo) && (0..i).any(|j| parola(j) == "voce")) {
             let Some(dopo) = (i..parole.len()).find(|j| !POI.contains(&parola(*j))) else { break };
-            if !ancora_la_voce(dopo) {
-                resto = Some(detto[parole[dopo].0..].trim().to_owned());
-                break;
+            match ancora_la_voce(dopo, quale.is_some()) {
+                None => {
+                    resto = Some(detto[parole[dopo].0..].trim().to_owned());
+                    break;
+                }
+                // «Non usare la mia voce, usa quella di Enzo»: conta quella che si vuole.
+                Some(true) if nega && quale.is_some() => (nega, quale, primo) = (false, None, parola(dopo)),
+                Some(_) => {}
             }
             i = dopo;
         }
@@ -1238,6 +1317,8 @@ pub fn cambia_voce(detto: &str, nomi: &[String]) -> Option<(QualeVoce, Option<St
         let trovata = match p {
             // «Torna da Marco» è una persona, «cambia voce da Enzo a Marco» no.
             _ if nome.is_some() && i > 0 && parola(i - 1) == "da" && !CAMBIA.contains(&primo) => return None,
+            // «Rispondi a Marco con la mia voce» è una risposta a Marco.
+            _ if nome.is_some() && i > 0 && A_QUALCUNO.contains(&primo) && !["di", "voce", "come", "quella"].contains(&parola(i - 1)) => return None,
             _ if nome.is_some() => nome.map(|(_, n)| QualeVoce::Nome(n.clone())),
             "mia" => Some(QualeVoce::Mia),
             "me" if parole.iter().any(|(_, p)| PARLA.contains(&p.as_str())) && parole.iter().any(|(_, p)| p == "come") => Some(QualeVoce::Mia),
@@ -1874,6 +1955,7 @@ mod tests {
             ("Rispondi al primo commento", Some(true)), ("Rispondi a Marco che ha ragione", Some(true)), ("Scrivi una risposta a Marco e mandala", Some(true)),
             ("Ultron, rispondigli grazie mille", Some(true)), ("Scrivi una risposta al secondo commento", Some(false)), ("Rispondi a Marco ma non inviare", Some(false)),
             ("Rispondi a Marco che non sono d'accordo", Some(true)), ("Rispondi a Marco, ma non la mandare", Some(false)), ("Rispondi a Marco senza inviarla", Some(false)),
+            ("E quindi risposta.", None), ("Mi puoi generare una risposta con il mio stile? Quest'ultima, quella a Davide?", Some(false)), ("Ok, adesso ora che siamo qui rispondi a Davide, che è il primo commento, mettili mi piace al commento e rispondili.", Some(true)),
             ("Rispondi alla mail di Marco", None), ("Qual è la risposta giusta?", None), ("Manda la risposta", None), ("Leggimi la risposta di Marco", None), ("Apri il primo video", None),
         ] {
             assert_eq!(risposta_a_un_commento(detto), manda, "{detto}");
@@ -1909,6 +1991,25 @@ mod tests {
             Some(Subito { azione: Azione::Cartella(c), .. }) => format!("cartella {c}"),
             None => String::new(),
         }
+    }
+
+    #[test]
+    fn il_mi_piace_va_al_commento_detto() {
+        use QualeCommento::{Nome, Numero, Stesso, Ultimo};
+        let nome = |n: &str, q| Some(Nome(n.into(), q));
+        for (detto, quale) in [
+            ("Ora fai una cosa, metti mi piace al secondo commento che vedi a schermo.", Some(Numero(2))), ("Perfetto, adesso fai una cosa, metti mi piace al primo commento, quello di Davide?", nome("Davide", Some(1))),
+            ("Ok, adesso ora che siamo qui rispondi a Davide, che è il primo commento, mettili mi piace al commento e rispondili.", Some(Stesso)), ("Metti mi piace a Davide", nome("Davide", None)),
+            ("Metti un like al commento di Anna", nome("Anna", None)), ("Lascia un like al commento numero 3", Some(Numero(3))), ("Metti mi piace all'ultimo commento", Some(Ultimo)),
+            ("Rispondi a Marco grazie e mettigli mi piace", Some(Stesso)), ("Metti mi piace ad Anna e rispondi a Marco", nome("Anna", None)), ("Mettigli anche un like", Some(Stesso)),
+            ("Metti mi piace al video", None), ("Metti mi piace", None), ("Non mettere mi piace al primo commento", None), ("Togli il mi piace al commento di Anna", None), ("Metti mi piace a tutti i commenti", None),
+            ("Rispondi a Marco che mi piace la sua idea", None), ("Quanti mi piace ha il primo commento?", None), ("Metti mi piace ai primi tre commenti", None), ("Mi piace questo commento", None), ("Rispondi al primo commento", None),
+        ] {
+            assert_eq!(mi_piace_al_commento(detto), quale, "{detto}");
+        }
+        assert_eq!((somiglia_a_chi("Davide", "@davidebianchi12"), somiglia_a_chi("Paolo", "@paola-v"), somiglia_a_chi("Davide", "@robo-7")), (2, 1, 0));
+        assert_eq!(nome_chiesto("Metti mi piace ad Anna e rispondi a Marco"), Some("Marco"));
+        assert_eq!(nome_chiesto("Metti mi piace al commento di Anna"), Some("Anna"));
     }
 
     #[test]
@@ -2035,7 +2136,8 @@ mod tests {
             ("Usa la mia voce", Mia), ("Ultron, parla con la mia voce", Mia), ("Ok, passa alla mia voce.", Mia), ("Puoi usare la mia voce?", Mia), ("Switcha alla mia voce", Mia), ("Cambia voce, metti la mia", Mia), ("Parla come me", Mia), ("Voglio sentire la mia voce", Mia),
             ("Cambia voce e usa la mia", Mia), ("Adesso rispondimi con la mia voce, per favore", Mia),
             ("Torna alla tua voce", Tua), ("Rimetti la voce di default", Partenza), ("Torna alla voce normale", Partenza), ("Torna alla voce di default che avevamo prima", Partenza), ("Torna alla voce di sempre", Tua), ("Switcha alla tua voce", Tua), ("Cambia voce, torna alla tua", Tua), ("Torna alla tua voce di prima", Tua), ("Non usare più la mia voce", Tua), ("Basta con la mia voce", Tua), ("Usa la tua voce solita", Tua),
-            ("Torna alla voce di prima", Prima), ("Cambia voce", Prima), ("Cambia la voce", Prima), ("Metti l'altra voce", Prima), ("Torna a parlare come prima", Prima), ("Torna alla voce precedente", Prima), ("Torna alla voce che avevamo prima", Prima), ("Cambia la tua voce", Prima), ("Non usare più la voce di Marco", Senza("Marco".into())), ("Usa la mia voce, grazie", Mia), ("Cambia voce, metti la mia, per favore", Mia),
+            ("Torna alla voce di prima", Prima), ("Cambia voce", Prima), ("Cambia la voce", Prima), ("Metti l'altra voce", Prima), ("Torna a parlare come prima", Prima), ("Torna alla voce precedente", Prima), ("Torna alla voce che avevamo prima", Prima), ("Cambia la tua voce", Prima), ("Non usare più la voce di Marco", Senza("Marco".into())), ("Usa la mia voce, grazie", Mia), ("Cambia voce, metti la mia, per favore", Mia), ("Cambia voce, metti Marco", nome("Marco")), ("Cambia voce, Enzo", nome("Enzo")), ("Cambia voce e torna a Enzo", nome("Enzo")), ("Non usare la mia voce, usa quella di Enzo", nome("Enzo")), ("Non usare la voce di Enzo, usa la mia", Mia), ("Non usare più la mia voce, grazie", Tua),
+            ("Rispondimi con la voce di Marco", nome("Marco")),
             ("Usa la voce di Enzo", nome("Enzo")), ("Torna a Enzo", nome("Enzo")), ("Metti la voce Stefano", nome("Stefano")), ("Passa alla voce di Anna Rossi", nome("Anna Rossi")), ("Parla con la mia voce, quella di Marco", nome("Marco")), ("Usa la voce di Stefani", nome("Stefano")),
             ("Cambia voce da Enzo a Marco", nome("Marco")),
         ] {
@@ -2043,7 +2145,7 @@ mod tests {
         }
         for (detto, quale, resto) in [
             ("Passa alla mia voce e dimmi che ore sono a Tokyo", Mia, "dimmi che ore sono a Tokyo"), ("Torna alla voce di Enzo, apri Chrome", nome("Enzo"), "apri Chrome"), ("Usa la mia voce e poi parla di calcio", Mia, "parla di calcio"),
-            ("Usa la tua voce. Che tempo fa a Roma?", Tua, "Che tempo fa a Roma?"), ("Cambia voce e apri Chrome", Prima, "apri Chrome"), ("Usa la mia voce e rispondi a Marco", Mia, "rispondi a Marco"), ("Usa la mia voce e torna indietro", Mia, "torna indietro"), ("Usa la mia voce e rispondi alla mia mail", Mia, "rispondi alla mia mail"),
+            ("Usa la tua voce. Che tempo fa a Roma?", Tua, "Che tempo fa a Roma?"), ("Cambia voce e apri Chrome", Prima, "apri Chrome"), ("Usa la mia voce e rispondi a Marco", Mia, "rispondi a Marco"), ("Usa la mia voce e torna indietro", Mia, "torna indietro"), ("Cambia voce e rispondi a Marco", Prima, "rispondi a Marco"), ("Non usare più la mia voce e apri Chrome", Tua, "apri Chrome"), ("Usa la mia voce e rispondi alla mia mail", Mia, "rispondi alla mia mail"),
             ("Cambia voce, metti la mia e apri Chrome", Mia, "apri Chrome"), ("Usa la mia voce, grazie, e apri Chrome", Mia, "apri Chrome"),
         ] {
             assert_eq!(cambia_voce(detto, &nomi), Some((quale, Some(resto.to_owned()))), "{detto}");
@@ -2051,7 +2153,7 @@ mod tests {
         for detto in [
             "Abbassa la voce", "Cambia la voce del video", "Registra la mia voce", "Usa la mia voce per leggere il testo", "Torna indietro", "Torna come prima", "Parla più piano", "Che voce hai?", "Passa a Marco", "Scrivi a Marco", "Rispondi a Marco", "Cambia scheda", "Metti la mia playlist",
             "Cambia", "Non cambiare voce", "Parla di Enzo", "Apri la pagina della voce di Enzo", "Usa la voce", "Rispondi al commento di Marco", "Torna alla pagina di prima", "Metti la voce più bassa", "Parla con Marco", "", "Ok",
-            "Scegli la prima voce", "Usa la prima voce", "Passa alla voce precedente", "Torna da Marco", "E", "Non", "Cambia e",
+            "Scegli la prima voce", "Usa la prima voce", "Passa alla voce precedente", "Torna da Marco", "Rispondi a Marco con la mia voce", "E", "Non", "Cambia e",
         ] {
             assert_eq!(cambia_voce(detto, &nomi), None, "{detto}");
         }

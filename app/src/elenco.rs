@@ -1,6 +1,7 @@
 //! I titoli della pagina, contati dall'alto. «Il terzo video» è una questione di posizione: si
 //! decide leggendo le coordinate, non chiedendo a un modello di contare.
 
+use crate::italiano::{QualeCommento, somiglia_a_chi};
 use buadive_core::italian::plain;
 use reflexdesk::model::{Frame, Target};
 
@@ -90,6 +91,8 @@ pub struct Commento {
     pub testo: String,
     /// Il suo «Rispondi». Manca quando il commento è lungo e il pulsante sta più sotto.
     pub rispondi: Option<Target>,
+    /// Il suo «Mi piace», sulla stessa riga.
+    pub mi_piace: Option<Target>,
 }
 
 const RISPONDI: &[&str] = &["rispondi", "reply"];
@@ -103,8 +106,94 @@ fn stessa_riga(a: &Target, b: &Target) -> bool {
     (a.rect.center().1 - b.rect.center().1).abs() < 24.0
 }
 
+/// «Mi piace», «Metti "Mi piace" a questo commento insieme ad altre 3 persone». Il pulsante accanto è
+/// «Non mi piace».
+pub fn e_mi_piace(nome: &str) -> bool {
+    let nome = plain(nome);
+    ["mi piace", "like"].contains(&nome.as_str()) || ["metti mi piace", "like this comment", "mi piace "].iter().any(|v| nome.starts_with(v))
+}
+
+fn mi_piace_accanto(schermo: &Frame, rispondi: &Target) -> Option<Target> {
+    let vicino = |t: &&Target| !t.editable && !t.protected && t.rect.valid() && stessa_riga(t, rispondi) && e_mi_piace(&t.label);
+    schermo.targets.iter().filter(vicino).min_by(|a, b| (a.rect.x - rispondi.rect.x).abs().total_cmp(&(b.rect.x - rispondi.rect.x).abs())).cloned()
+}
+
+/// La pagina Commenti di YouTube Studio: gli stessi pulsanti, disposti in un altro modo.
+pub fn in_studio(schermo: &Frame) -> bool {
+    schermo.window.title.contains("YouTube Studio")
+}
+
+/// Gli indirizzi dove Ultron sa leggere i commenti.
+pub fn ha_commenti(indirizzo: &str) -> bool {
+    indirizzo.contains("youtube.com/watch") || (indirizzo.contains("studio.youtube.com/") && indirizzo.contains("/comments"))
+}
+
+/// Quello chiesto fra i commenti in vista. Un nome preciso vince su uno che gli somiglia e su «il primo».
+pub fn scegli_commento<'a>(commenti: &'a [Commento], quale: &QualeCommento, in_discorso: Option<&(String, String)>) -> Option<&'a Commento> {
+    match quale {
+        QualeCommento::Numero(n) => commenti.get(n.checked_sub(1)?),
+        QualeCommento::Ultimo => commenti.last(),
+        QualeCommento::Stesso => {
+            let (autore, testo) = in_discorso?;
+            commenti.iter().find(|c| c.autore == *autore && stesso_testo(&c.testo, testo))
+        }
+        QualeCommento::Nome(nome, numero) => {
+            let detto = numero.and_then(|n| commenti.get(n.checked_sub(1)?));
+            let uguali: Vec<&Commento> = commenti.iter().filter(|c| somiglia_a_chi(nome, &c.autore) == 2).collect();
+            // «Il primo commento, quello di Davide»: se il primo è suo è quello, anche quando ne ha scritti altri.
+            if let Some(c) = detto.filter(|d| uguali.is_empty() || uguali.iter().any(|c| std::ptr::eq(*c, *d))) {
+                return Some(c);
+            }
+            let simili: Vec<&Commento> = commenti.iter().filter(|c| somiglia_a_chi(nome, &c.autore) == 1).collect();
+            uguali.first().copied().or(if let [solo] = simili[..] { Some(solo) } else { None })
+        }
+    }
+}
+
+/// «23 ore fa», «1 day ago», «ieri»: la data di un commento.
+fn e_una_data(testo: &str) -> bool {
+    plain(testo).split(' ').any(|p| ["fa", "ago", "ieri", "yesterday", "adesso", "now"].contains(&p))
+}
+
+/// In Studio ogni riga finisce con il suo «Rispondi». Chi ha scritto è il «@nome» più in alto fra quello
+/// e il «Rispondi» di prima: gli altri «@nome» sono citazioni.
+fn commenti_di_studio(schermo: &Frame) -> Vec<Commento> {
+    let annulla = |t: &Target| schermo.targets.iter().any(|n| si_chiama(n, ANNULLA) && stessa_riga(n, t));
+    let mut righe: Vec<&Target> = schermo.targets.iter().filter(|t| si_chiama(t, RISPONDI) && !annulla(t)).collect();
+    righe.sort_by(|a, b| a.rect.y.total_cmp(&b.rect.y));
+    righe.dedup_by(|a, b| stessa_riga(a, b));
+    // Nel riquadro aperto può esserci già scritto il nome a cui si risponde.
+    let scrivo = |r: &reflexdesk::model::Rect| schermo.targets.iter().any(|t| t.editable && t.rect.valid() && t.rect.contains(r.center()));
+    let scritte: Vec<(&str, reflexdesk::model::Rect)> = schermo.targets.iter().filter(|t| !t.editable && t.rect.valid()).map(|t| (t.label.trim(), t.rect))
+        .chain(schermo.spans.iter().map(|s| (s.text.trim(), s.rect))).filter(|(_, r)| !scrivo(r)).collect();
+    let mut nomi: Vec<(String, reflexdesk::model::Rect, bool)> = scritte.iter().filter(|(t, _)| t.starts_with('@')).filter_map(|(t, r)| {
+        let (nome, resto) = t.split_once(char::is_whitespace).unwrap_or((t, ""));
+        let accanto = || scritte.iter().any(|(d, q)| (q.center().1 - r.center().1).abs() < 12.0 && q.x > r.x && q.x < r.x + r.w + 220.0 && e_una_data(d));
+        (nome.chars().count() > 1).then(|| (nome.to_owned(), *r, if resto.is_empty() { accanto() } else { e_una_data(resto) && resto.split_whitespace().count() <= 7 }))
+    }).collect();
+    if nomi.iter().any(|(.., data)| *data) {
+        nomi.retain(|(.., data)| *data);
+    }
+    nomi.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
+    (0..righe.len()).filter_map(|i| {
+        let sopra = i.checked_sub(1).map_or(f64::MIN, |p| righe[p].rect.y);
+        let (autore, dove, _) = nomi.iter().find(|(_, r, _)| r.y > sopra + 8.0 && r.y < righe[i].rect.y)?;
+        let mut testo: Vec<_> = schermo.spans.iter().filter(|s| s.rect.y > dove.y + 10.0 && s.rect.y < righe[i].rect.y - 4.0 && (s.rect.x - dove.x).abs() < 40.0 && s.text.trim().chars().count() > 1).collect();
+        testo.sort_by(|a, b| a.rect.y.total_cmp(&b.rect.y));
+        let testo = testo.iter().map(|s| s.text.trim()).collect::<Vec<_>>().join(" ").chars().take(500).collect();
+        // Di solito sta accanto a «Rispondi». Se la riga va a capo, resta dentro lo stesso commento.
+        let sotto = righe[i].rect.y + 60.0;
+        let fine = nomi.iter().map(|(_, r, _)| r.y).filter(|y| *y > righe[i].rect.y).fold(sotto, f64::min);
+        let mi_piace = mi_piace_accanto(schermo, righe[i]).or_else(|| schermo.targets.iter().find(|t| !t.editable && !t.protected && t.rect.valid() && e_mi_piace(&t.label) && t.rect.y > dove.y && t.rect.y < fine).cloned());
+        Some(Commento { autore: autore.clone(), testo, mi_piace, rispondi: Some(righe[i].clone()) })
+    }).collect()
+}
+
 /// Chi ha scritto è «@nome» con la data accanto. Un «@nome» dentro al testo è una citazione.
 pub fn commenti(schermo: &Frame) -> Vec<Commento> {
+    if in_studio(schermo) {
+        return commenti_di_studio(schermo);
+    }
     let accanto = |t: &Target| schermo.targets.iter().any(|d| link(d) && !d.label.starts_with('@') && (d.rect.y - t.rect.y).abs() < 8.0 && d.rect.x >= t.rect.x + t.rect.w - 2.0 && d.rect.x < t.rect.x + t.rect.w + 60.0);
     let mut autori: Vec<&Target> = schermo.targets.iter().filter(|t| link(t) && t.label.starts_with('@') && !t.label.trim().contains(' ') && accanto(t)).collect();
     autori.sort_by(|a, b| a.rect.y.total_cmp(&b.rect.y));
@@ -120,12 +209,18 @@ pub fn commenti(schermo: &Frame) -> Vec<Commento> {
         let mut righe: Vec<_> = schermo.spans.iter().filter(|s| s.rect.y > a.rect.y + 12.0 && s.rect.y < fine && (s.rect.x - a.rect.x).abs() < 40.0 && s.text.trim().chars().count() > 1).collect();
         righe.sort_by(|a, b| a.rect.y.total_cmp(&b.rect.y));
         let testo = righe.iter().map(|s| s.text.trim()).collect::<Vec<_>>().join(" ").chars().take(500).collect();
-        Commento { autore: a.label.trim().to_owned(), testo, rispondi }
+        Commento { autore: a.label.trim().to_owned(), testo, mi_piace: rispondi.as_ref().and_then(|t| mi_piace_accanto(schermo, t)), rispondi }
     }).collect()
 }
 
 /// Il riquadro aperto sotto quel «Rispondi», pronto per scrivere.
 pub fn riquadro<'a>(schermo: &'a Frame, rispondi: &Target) -> Option<&'a Target> {
+    if in_studio(schermo) {
+        // Lì il campo può chiamarsi in un altro modo: è il primo sotto il pulsante, prima del commento dopo.
+        let fine = commenti_di_studio(schermo).iter().filter_map(|c| c.rispondi.as_ref()).map(|t| t.rect.y).filter(|y| *y > rispondi.rect.y + 24.0).fold(f64::MAX, f64::min);
+        return schermo.targets.iter().filter(|t| t.editable && !t.protected && t.rect.valid() && t.rect.y > rispondi.rect.y && t.rect.y < fine && t.rect.y - rispondi.rect.y < 220.0
+            && !["cerca", "search", "filtr", "filter", "indirizz", "address"].iter().any(|p| plain(&t.label).contains(p))).min_by(|a, b| a.rect.y.total_cmp(&b.rect.y));
+    }
     schermo.targets.iter().find(|t| t.editable && t.rect.valid() && t.rect.y > rispondi.rect.y && t.rect.y - rispondi.rect.y < 90.0
         && ["aggiungi una risposta", "add a reply"].iter().any(|n| plain(&t.label).starts_with(n)))
 }
@@ -194,7 +289,8 @@ pub fn riquadro_di<'a>(schermo: &'a Frame, nome: &str) -> Option<&'a Target> {
 
 pub fn manda_di<'a>(schermo: &'a Frame, nome: &str) -> Option<&'a Target> {
     let campo = riquadro_di(schermo, nome)?;
-    let sotto = |t: &Target| t.rect.y > campo.rect.y && t.rect.y - (campo.rect.y + campo.rect.h) < 60.0;
+    let spazio = if in_studio(schermo) { 160.0 } else { 60.0 };
+    let sotto = |t: &Target| t.rect.y > campo.rect.y && t.rect.y - (campo.rect.y + campo.rect.h) < spazio;
     schermo.targets.iter().find(|t| si_chiama(t, RISPONDI) && sotto(t) && schermo.targets.iter().any(|a| si_chiama(a, ANNULLA) && stessa_riga(a, t)))
 }
 
@@ -217,6 +313,25 @@ pub fn rispondi_scelto<'a>(ordine: &str, schermo: &'a Frame) -> Option<Option<&'
     Some(trovato.and_then(|t| schermo.targets.iter().find(|a| a.id == t.id)))
 }
 
+/// `Click "Mi piace" below "@nome number 1"`: il «Mi piace» di quel commento. Vuoto quando l'ordine non è questo.
+pub fn mi_piace_scelto<'a>(ordine: &str, schermo: &'a Frame) -> Option<Option<&'a Target>> {
+    let nome = ordine.trim().strip_prefix("Click \"Mi piace\" below \"")?.strip_suffix('"')?;
+    let trovato = quel_commento(schermo, nome).and_then(|c| c.mi_piace);
+    Some(trovato.and_then(|t| schermo.targets.iter().find(|a| a.id == t.id)))
+}
+
+/// `Click "Modifica" number 2`: il secondo dall'alto fra i controlli che si chiamano tutti così.
+pub fn numerato<'a>(ordine: &str, schermo: &'a Frame) -> Option<Option<&'a Target>> {
+    let (nome, numero) = ordine.trim().strip_prefix("Click \"")?.rsplit_once("\" number ")?;
+    let numero = numero.trim().parse::<usize>().ok().filter(|n| *n >= 1)?;
+    let nome = plain(nome);
+    let mut uguali: Vec<&Target> = schermo.targets.iter().filter(|t| !t.editable && !t.protected && t.rect.valid() && plain(&t.label) == nome).collect();
+    uguali.sort_by(|a, b| if stessa_riga(a, b) { a.rect.x.total_cmp(&b.rect.x) } else { a.rect.y.total_cmp(&b.rect.y) });
+    // L'icona dentro il suo pulsante non conta due volte.
+    uguali.dedup_by(|a, b| a.rect.contains(b.rect.center()) || b.rect.contains(a.rect.center()));
+    Some(uguali.get(numero - 1).copied())
+}
+
 /// Il pulsante del lettore: se il video sta andando e come si chiama. Vuoto quando non è in vista.
 pub fn lettore(schermo: &Frame) -> Option<(bool, String)> {
     schermo.targets.iter().filter(|t| t.is_button_or_link()).find_map(|t| {
@@ -237,9 +352,11 @@ pub fn nella_pagina(schermo: &Frame) -> usize {
     schermo.targets.iter().filter(|t| t.rect.y > alto).count()
 }
 
-/// Il nome fra virgolette di «Click "…"».
+/// Il nome fra virgolette di «Click "…"», anche quando dopo c'è quale: «Click "Modifica" number 2».
 pub fn nome_del_clic(ordine: &str) -> Option<&str> {
-    ordine.trim().strip_prefix("Click \"")?.strip_suffix('"')
+    let resto = ordine.trim().strip_prefix("Click \"")?;
+    let quale = ["\" number ", "\" below \"", "\" beside \""].iter().find_map(|v| resto.split_once(v)).map(|(nome, _)| nome);
+    quale.or_else(|| resto.strip_suffix('"'))
 }
 
 /// Più azioni in un ordine solo. Quello che sta fra virgolette è un nome e non conta.
@@ -359,6 +476,60 @@ mod tests {
                 assert!(!reflexdesk::guard::opens_reply(&schermo, schermo.find("si").unwrap()));
             }
         }
+    }
+
+    /// La pagina Commenti di Studio: nome e data insieme, tanti pulsanti uguali, il campo con un altro nome.
+    fn pagina_di_studio(aperto: bool, insieme: bool) -> Frame {
+        let t = |id: &str, role: &str, label: &str, x: f64, y: f64, w: f64| Target { id: id.into(), role: role.into(), label: label.into(), rect: Rect { x, y, w, h: 24.0 }, editable: role.starts_with("AXText"), ..Target::default() };
+        let s = |text: &str, x: f64, y: f64| Span { text: text.into(), rect: Rect { x, y, w: 200.0, h: 17.0 } };
+        let mut f = Frame::default();
+        f.window.title = "Commenti del canale - YouTube Studio".into();
+        f.targets = vec![t("cerca", "AXTextField", "Cerca in tutto il canale", 400.0, 90.0, 500.0), t("filtra", "AXTextField", "Filtra", 300.0, 200.0, 500.0)];
+        for (i, (chi, testo)) in [("@davideprova12", "@canale ma i miei dati dove finiscono?"), ("@robo-7", "Bel video"), ("@annaverdi", "Grazie!")].iter().enumerate() {
+            let y = 260.0 + 160.0 * i as f64 + if aperto && i > 0 { 150.0 } else { 0.0 };
+            if insieme {
+                f.spans.push(s(&format!("{chi} • 23 ore fa"), 360.0, y));
+            } else {
+                f.targets.push(t(&format!("a{i}"), "AXLink", chi, 360.0, y, 110.0));
+                f.spans.push(s("23 ore fa", 480.0, y));
+            }
+            f.spans.extend([s(testo, 360.0, y + 24.0), s("Un titolo di video", 1100.0, y + 24.0)]);
+            f.targets.extend([t(&format!("r{i}"), "AXButton", "Rispondi", 360.0, y + 60.0, 80.0), t(&format!("n{i}"), "AXButton", "0 risposte", 450.0, y + 60.0, 80.0), t(&format!("m{i}"), "AXCheckBox", "Mi piace", 560.0, y + 60.0, 24.0),
+                t(&format!("x{i}"), "AXCheckBox", "Non mi piace", 600.0, y + 60.0, 24.0), t(&format!("c{i}"), "AXButton", "Cuore", 640.0, y + 60.0, 24.0)]);
+        }
+        if aperto {
+            f.targets.extend([t("box", "AXTextArea", "", 400.0, 360.0, 600.0), t("no", "AXButton", "Annulla", 800.0, 430.0, 80.0), t("si", "AXButton", "Rispondi", 890.0, 430.0, 80.0)]);
+            f.spans.push(s("@davideprova12 grazie", 405.0, 364.0));
+        }
+        f
+    }
+
+    #[test]
+    fn in_studio_ogni_riga_ha_i_suoi_pulsanti() {
+        for (aperto, insieme) in [(false, false), (false, true), (true, false), (true, true)] {
+            let schermo = pagina_di_studio(aperto, insieme);
+            let trovati = commenti(&schermo);
+            let nomi: Vec<_> = trovati.iter().map(|c| (c.autore.as_str(), c.testo.as_str(), c.rispondi.as_ref().unwrap().id.as_str(), c.mi_piace.as_ref().unwrap().id.as_str())).collect();
+            assert_eq!(nomi, [("@davideprova12", "@canale ma i miei dati dove finiscono?", "r0", "m0"), ("@robo-7", "Bel video", "r1", "m1"), ("@annaverdi", "Grazie!", "r2", "m2")], "{aperto} {insieme}");
+            let premuto = |o: &str| mi_piace_scelto(o, &schermo).map(|t| t.map(|t| t.id.clone()));
+            assert_eq!(premuto("Click \"Mi piace\" below \"@robo-7 number 1\""), Some(Some("m1".into())));
+            assert_eq!((premuto("Click \"Mi piace\" below \"@nessuno number 1\""), premuto("Click \"Mi piace\"")), (Some(None), None));
+            assert_eq!(numerato("Click \"Mi piace\" number 3", &schermo).unwrap().unwrap().id, "m2");
+            assert!(numerato("Click \"Mi piace\" number 9", &schermo).unwrap().is_none() && numerato("Click \"Mi piace\"", &schermo).is_none());
+            assert_eq!(riquadro_di(&schermo, "@davideprova12 number 1").map(|t| t.id.as_str()), aperto.then_some("box"));
+            assert!(riquadro_di(&schermo, "@robo-7 number 1").is_none());
+            assert_eq!(manda_di(&schermo, "@davideprova12 number 1").map(|t| t.id.as_str()), aperto.then_some("si"));
+            assert_eq!(aperte(&schermo), usize::from(aperto));
+            let scelto = |q: QualeCommento| scegli_commento(&trovati, &q, Some(&("@annaverdi".into(), "Grazie!".into()))).map(|c| c.autore.as_str());
+            assert_eq!(scelto(QualeCommento::Numero(2)), Some("@robo-7"));
+            assert_eq!(scelto(QualeCommento::Nome("Davide".into(), Some(1))), Some("@davideprova12"));
+            assert_eq!(scelto(QualeCommento::Nome("Anna".into(), Some(1))), Some("@annaverdi"), "il nome vince sul numero");
+            assert_eq!((scelto(QualeCommento::Nome("Luca".into(), None)), scelto(QualeCommento::Numero(7)), scelto(QualeCommento::Ultimo), scelto(QualeCommento::Stesso)), (None, None, Some("@annaverdi"), Some("@annaverdi")));
+        }
+        assert!(e_mi_piace("Metti \"Mi piace\" a questo commento insieme ad altre 3 persone") && !e_mi_piace("Metti \"Non mi piace\" a questo commento") && !e_mi_piace("Non mi piace"));
+        assert!(ha_commenti("https://studio.youtube.com/channel/UC1/comments/inbox") && ha_commenti("https://www.youtube.com/watch?v=a") && !ha_commenti("https://studio.youtube.com/channel/UC1/videos") && !ha_commenti("https://www.youtube.com/"));
+        assert_eq!(nome_del_clic("Click \"Mi piace\" number 2"), Some("Mi piace"));
+        assert_eq!(nome_del_clic("Click \"Rispondi\" below \"@anna number 1\""), Some("Rispondi"));
     }
 
     /// Tre commenti della stessa persona: scorrendo il secondo diventa il primo, ma resta lui.

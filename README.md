@@ -113,7 +113,7 @@ Si può anche scrivere: passa il mouse in alto al centro, dove sul Mac c'è la t
 | muoversi | «scorri giù», «vai in fondo», «torna indietro», «chiudi la scheda», «riapri la scheda» |
 | scegliere | «apri il terzo video», «clicca su Iscriviti» |
 | video di YouTube | «metti in pausa», «riprendi il video», «vai sui commenti e leggimi i primi tre» |
-| commenti di YouTube | «prepara una risposta per Marco senza mandarla», «rispondi al secondo commento dicendo grazie», «mandala» |
+| commenti di YouTube, sotto un video o nella pagina Commenti di Studio | «prepara una risposta per Marco senza mandarla», «rispondi al secondo commento dicendo grazie», «metti mi piace al commento di Anna», «mandala» |
 | chiedere | «di cosa parla questa pagina?», «che ore sono a Tokyo?» |
 | finestre e file | «chiudi tutte le finestre del Terminale», «aprimi l'ultimo file scaricato» |
 | internet | «quanto costa adesso un iPhone 18 Pro?» |
@@ -151,7 +151,7 @@ Stanno nel file `.env`. Dopo una modifica si esce da Ultron e si riaccende.
 
 Da qui in poi i file da aprire con un doppio clic finiscono in `.command` su Mac e in `.cmd` su Windows.
 
-Per cambiare voce: doppio clic su `Scegli la voce`. Si ascoltano e si scelgono con un pulsante, oppure si incolla il link di qualsiasi voce di Fish Audio. Il primo ascolto di ogni voce usa un po' del tuo credito, quelli dopo no. Nella finestra della prima accensione le prove si preparano tutte insieme: sono sei frasi, circa due centesimi di dollaro.
+Per cambiare voce: doppio clic su `Scegli la voce`. Si ascoltano e si scelgono con un pulsante, oppure si incolla il link di qualsiasi voce di Fish Audio. Il primo ascolto di ogni voce usa un po' del tuo credito, quelli dopo no.
 
 Dalla stessa pagina Ultron può parlare con la tua voce. Servono una registrazione pulita da 10 a 30 secondi senza musica e le parole esatte che si sentono. Usa la tua voce oppure quella di chi ti ha dato il permesso. Poi passi da una all'altra parlando: «usa la mia voce», «torna alla tua voce».
 

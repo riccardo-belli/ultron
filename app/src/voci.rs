@@ -51,6 +51,17 @@ const VOCI: [(&str, &str, &str, &str); 6] = [
     ("Roberto", "Matura e autorevole", "roberto", "89f9b766ac6a4332ad26bb4e8be45d27"),
 ];
 
+/// Com'è andata l'accensione.
+#[derive(Clone, Copy, PartialEq)]
+enum Acceso {
+    Si,
+    /// È partito, ma dopo un minuto non è ancora pronto.
+    Parte,
+    /// Quello di prima non si è chiuso.
+    Resta,
+    No,
+}
+
 struct Banco {
     dati: PathBuf,
     porta: u16,
@@ -67,7 +78,7 @@ struct Banco {
     riavvio: Mutex<()>,
     ultima: parking_lot::Mutex<Instant>,
     /// Spegne e riaccende Ultron. Vero quando è di nuovo pronto.
-    riaccendi: fn(&Path) -> bool,
+    riaccendi: fn(&Path) -> Acceso,
     chiudi: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -401,7 +412,7 @@ async fn scegli_e_salva(b: Arc<Banco>, scritto: Bytes, riavvia: bool) -> Respons
         return errore(StatusCode::INTERNAL_SERVER_ERROR, format!("La scelta non si salva: {e}"));
     }
     let (dati, riaccendi) = (b.dati.clone(), b.riaccendi);
-    let acceso = riavvia && tokio::task::spawn_blocking(move || riaccendi(&dati)).await.unwrap_or(false);
+    let acceso = riavvia && tokio::task::spawn_blocking(move || riaccendi(&dati)).await.is_ok_and(|a| a == Acceso::Si);
     Json(json!({"acceso": acceso, "italiana": italiana, "adesso": b.quale().await})).into_response()
 }
 
@@ -479,9 +490,7 @@ async fn chiedi_permesso(Via(quale): Via<String>) -> Response {
 /// Chi sceglie dove cliccare. La chiave di Google resta nel file: così si può tornare indietro.
 fn riflessi_nel_file(env: &Path, claude: bool) -> std::io::Result<()> {
     let adesso = std::fs::read_to_string(env).unwrap_or_default();
-    let (di_claude, google) = (nel_file(&adesso, "ULTRON_RIFLESSI").is_some_and(|v| v.eq_ignore_ascii_case("claude")), nel_file(&adesso, "GEMINI_API_KEY").is_some() || std::env::var_os("GEMINI_API_KEY").is_some());
-    // Senza una chiave di Google sceglie già Claude.
-    if di_claude == claude || claude && !google {
+    if nel_file(&adesso, "ULTRON_RIFLESSI").is_some_and(|v| v.eq_ignore_ascii_case("claude")) == claude {
         return Ok(());
     }
     nel_file_scrivi(env, "ULTRON_RIFLESSI", if claude { "claude" } else { "" })
@@ -532,9 +541,12 @@ async fn accendi(State(b): Aperto) -> Response {
     }
     let Ok(_uno) = b.riavvio.try_lock() else { return errore(StatusCode::CONFLICT, "Ultron si sta già accendendo.") };
     let (dati, riaccendi) = (b.dati.clone(), b.riaccendi);
-    // Su un computer lento può metterci più di un minuto: se è partito non è un errore.
-    let (acceso, parte) = tokio::task::spawn_blocking(move || { let acceso = riaccendi(&dati); (acceso, !acceso && sistema::acceso()) }).await.unwrap_or_default();
-    Json(json!({"acceso": acceso, "parte": parte})).into_response()
+    match tokio::task::spawn_blocking(move || riaccendi(&dati)).await.unwrap_or(Acceso::No) {
+        Acceso::Si => Json(json!({"acceso": true})).into_response(),
+        Acceso::Parte => Json(json!({"acceso": false, "parte": true})).into_response(),
+        Acceso::Resta => errore(StatusCode::CONFLICT, "L'Ultron che era già acceso non si è chiuso. Apri il suo centro di controllo, premi Esci e riprova."),
+        Acceso::No => errore(StatusCode::BAD_GATEWAY, "Non sono partito. Prova da «Avvia Ultron»: lì c'è scritto il motivo."),
+    }
 }
 
 #[derive(Deserialize)]
@@ -598,10 +610,10 @@ fn e_un_avvio(nome: &str) -> bool {
 }
 
 /// Spegne Ultron e lo riaccende com'era acceso prima. Le impostazioni si rileggono da `.env`.
-fn riaccendi(dati: &Path) -> bool {
+fn riaccendi(dati: &Path) -> Acceso {
     sistema::spegni();
     if !aspetta(Duration::from_secs(8), || !sistema::acceso()) {
-        return false;
+        return Acceso::Resta;
     }
     let da = SystemTime::now();
     let segnato = std::fs::read_to_string(dati.join("avvio")).unwrap_or_default();
@@ -616,9 +628,10 @@ fn riaccendi(dati: &Path) -> bool {
     let niente = std::process::Stdio::null;
     let partito = avvio.stdin(niente()).stdout(niente()).stderr(niente()).status().is_ok_and(|s| s.success());
     let registro = dati.join("ultron.log");
-    partito && aspetta(Duration::from_secs(60), || {
+    let pronto = partito && aspetta(Duration::from_secs(60), || {
         std::fs::metadata(&registro).and_then(|m| m.modified()).is_ok_and(|quando| quando > da) && std::fs::read(&registro).is_ok_and(|r| String::from_utf8_lossy(&r).contains("Pronto. Permessi"))
-    })
+    });
+    if pronto { Acceso::Si } else if sistema::acceso() { Acceso::Parte } else { Acceso::No }
 }
 
 /// Apre la pagina delle voci nel browser e risponde finché serve.
@@ -759,7 +772,7 @@ mod tests {
         assert_eq!(*banco.chiave.read(), "chiave-buona-123456");
         let letto = rete.get(format!("{qui}/chiavi")).send().await.unwrap().text().await.unwrap();
         assert!(letto.contains("\"fish\":true") && letto.contains("\"google\":false") && !letto.contains("chiave-buona"), "{letto}");
-        assert_eq!(manda("/accendi", "").await.unwrap().json::<Value>().await.unwrap(), json!({"acceso": true, "parte": false}));
+        assert_eq!(manda("/accendi", "").await.unwrap().json::<Value>().await.unwrap(), json!({"acceso": true}));
         for (scelta, riga) in [("no", false), ("si", true), ("si", true), ("no", false)] {
             assert_eq!(manda("/chiede", scelta).await.unwrap().status().as_u16(), 200);
             assert_eq!(std::fs::read_to_string(dati.join(".env")).unwrap().contains("ULTRON_CHIEDE=1"), riga, "{scelta}");
@@ -793,7 +806,7 @@ mod tests {
         let porta = ascolto.local_addr().unwrap().port();
         let banco = Arc::new(Banco {
             dati: dati.clone(), porta, chiave: Default::default(), env: dati.join(".env"), fish: finto_fish().await, rete: reqwest::Client::new(), nomi: Default::default(), lettura: Mutex::default(), riavvio: Mutex::default(),
-            ultima: parking_lot::Mutex::new(Instant::now()), riaccendi: |_| true, chiudi: Box::new(|| {}),
+            ultima: parking_lot::Mutex::new(Instant::now()), riaccendi: |_| Acceso::Si, chiudi: Box::new(|| {}),
         });
         tokio::spawn(axum::serve(ascolto, strade(Arc::clone(&banco))).into_future());
         (format!("http://127.0.0.1:{porta}"), dati, banco)
