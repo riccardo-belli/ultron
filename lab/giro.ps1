@@ -14,3 +14,5 @@ function Passo($nome, $minuti, $file, $argomenti) {
 }
 Passo 'compila' 40 'cargo' "build --target $t -p reflexdesk --example windows_desktop"
 Passo 'schermo' 9 "target/$t/debug/examples/windows_desktop.exe" 'esiti/schermo'
+Passo 'prove-voce' 25 'cargo' "test --target $t -p buadive-core -p buadive-providers -p buadive-voice --no-fail-fast"
+Passo 'prove-motore' 25 'cargo' "test --target $t -p reflexdesk --no-fail-fast"
