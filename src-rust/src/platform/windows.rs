@@ -420,43 +420,51 @@ impl Keyboard {
         [state == 1, state != 1].into_iter().find(|shift| writes(*shift)).map(|shift| (code, shift))
     }
 }
+/// Shift held for real. Whatever happens, it comes up again.
+struct Shift;
+impl Shift {
+    fn hold() -> Result<Self> {
+        send(&[key(VK_SHIFT, 0, false)])?;
+        thread::sleep(Duration::from_millis(9));
+        Ok(Self)
+    }
+}
+impl Drop for Shift {
+    fn drop(&mut self) {
+        thread::sleep(Duration::from_millis(9));
+        let _ = send(&[key(VK_SHIFT, 0, true)]);
+    }
+}
 /// Writes in the field with the cursor. `before` runs ahead of every few characters and can stop it.
 fn write(text: &str, before: &mut dyn FnMut(usize) -> Result<()>) -> Result<()> {
-    const AROUND: Duration = Duration::from_millis(40);
     let keyboard = Keyboard::in_front();
-    let mut sent = 0;
-    let mut waiting: Vec<INPUT> = Vec::new();
-    let mut letters = 0;
-    let mut flush = |waiting: &mut Vec<INPUT>, letters: &mut usize| -> Result<()> {
-        if !waiting.is_empty() {
-            before(sent)?;
-            send(waiting)?;
-            sent += 1;
-            thread::sleep(Duration::from_millis(4));
-        }
-        waiting.clear();
-        *letters = 0;
-        Ok(())
-    };
+    // The letters in a row that go the same way: with or without Shift, or one by one.
+    let mut rows: Vec<(Option<bool>, Vec<Vec<INPUT>>)> = Vec::new();
     for c in text.chars() {
-        match keyboard.stroke(c) {
-            Stroke::Key(press, shift) => {
-                let shifts = |up| shift.then(|| key(VK_SHIFT, 0, up));
-                waiting.extend(shifts(false).into_iter().chain(press).chain(shifts(true)));
-                letters += 1;
-                if letters == 16 {
-                    flush(&mut waiting, &mut letters)?;
-                }
-            }
-            Stroke::Apart(mut press) => {
-                flush(&mut waiting, &mut letters)?;
-                thread::sleep(AROUND);
-                flush(&mut press, &mut letters)?;
-                thread::sleep(AROUND);
-            }
+        let (way, press) = match keyboard.stroke(c) {
+            Stroke::Key(press, shift) => (Some(shift), press.to_vec()),
+            Stroke::Apart(press) => (None, press),
+        };
+        match rows.last_mut() {
+            Some((last, row)) if *last == way => row.push(press),
+            _ => rows.push((way, vec![press])),
         }
     }
-    flush(&mut waiting, &mut letters)
+    let mut sent = 0;
+    for (way, row) in rows {
+        let _shift = (way == Some(true)).then(Shift::hold).transpose()?;
+        let (together, after) = if way.is_some() { (16, 4) } else { (1, 40) };
+        if way.is_none() {
+            thread::sleep(Duration::from_millis(after));
+        }
+        for some in row.chunks(together) {
+            before(sent)?;
+            send(&some.concat())?;
+            sent += 1;
+            thread::sleep(Duration::from_millis(after));
+        }
+    }
+    Ok(())
 }
 /// How many characters of this text the keyboard in front does not have.
 fn apart(text: &str) -> usize {
@@ -1065,8 +1073,9 @@ impl DesktopDriver for Native {
                     chord(&[VK_CONTROL], VK_A)?;
                     thread::sleep(Duration::from_millis(25));
                 }
-                // Many characters that are not on the keyboard, such as another alphabet, go in with one paste.
-                let pasted = apart(text) > 12 && {
+                // Many characters that are not on the keyboard, such as another alphabet, go in with one paste. So
+                // does everything in a field that reads the keys late.
+                let pasted = (field::reads_late(win.pid) || apart(text) > 12) && {
                     front()?;
                     matches!(field::paste(win.pid, text), Pasted::Seen | Pasted::Sent)
                 };

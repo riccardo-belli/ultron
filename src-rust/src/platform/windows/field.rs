@@ -95,6 +95,15 @@ fn caret(process: u32) -> i32 {
         if field.editable && !field.password { 1 } else { -1 }
     }
 }
+/// The field belongs to one of the newer apps of Windows, like the Notepad of Windows 11. They look at the
+/// keyboard after the fact: letters typed in a hurry come out as the last one, or without their capital.
+pub(super) fn reads_late(process: u32) -> bool {
+    unsafe {
+        let Ok(eyes) = see::Eyes::open() else { return false };
+        let Some(field) = focused(&eyes, process) else { return false };
+        field.class().starts_with("RichEditD2D") || matches!(field.framework().as_str(), "XAML" | "WinUI")
+    }
+}
 /// The cursor is in a text field of that app: not a password, not a terminal.
 pub fn in_field(process: u32) -> bool {
     RUNNING.load(Ordering::Acquire) && active(process) && caret(process) == 1

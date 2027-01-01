@@ -85,6 +85,10 @@ impl Seen {
     pub unsafe fn help(&self) -> String {
         words(&self.element.CachedHelpText().unwrap_or_default().to_string())
     }
+    /// Who made the control: "Win32", "XAML", "Chrome"...
+    pub unsafe fn framework(&self) -> String {
+        self.element.CurrentFrameworkId().unwrap_or_default().to_string()
+    }
     pub unsafe fn class(&self) -> String {
         self.element.CachedClassName().unwrap_or_default().to_string()
     }
