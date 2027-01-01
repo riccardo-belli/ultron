@@ -8,7 +8,7 @@ use ::windows::{
     Win32::{
         Foundation::{CloseHandle, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS},
-        Graphics::Gdi::{MonitorFromPoint, MonitorFromWindow, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL},
+        Graphics::Gdi::{HMONITOR, MonitorFromPoint, MonitorFromWindow, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL},
         System::{Com::*, LibraryLoader::GetModuleHandleW, Threading::*},
         UI::{Accessibility::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
@@ -310,6 +310,10 @@ unsafe fn bring_inside(win: &WindowInfo) -> bool {
     }
     let corners = [(b.x + SLACK, b.y + SLACK), (b.x + b.w - SLACK, b.y + SLACK), (b.x + SLACK, b.y + b.h - SLACK), (b.x + b.w - SLACK, b.y + b.h - SLACK)];
     if corners.iter().all(|(x, y)| !MonitorFromPoint(POINT { x: *x as i32, y: *y as i32 }, MONITOR_DEFAULTTONULL).is_invalid()) {
+        return false;
+    }
+    let touches = |m: &HMONITOR| unsafe { see::monitor(*m) }.and_then(|(place, _)| see::overlap(place, b)).is_some_and(|r| r.w > SLACK && r.h > SLACK);
+    if see::monitors().iter().filter(|m| touches(m)).count() > 1 {
         return false;
     }
     let Some((_, free)) = see::monitor(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST)) else { return false };

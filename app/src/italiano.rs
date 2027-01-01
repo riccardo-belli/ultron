@@ -968,7 +968,8 @@ pub fn vuole_un_segno(testo: &str) -> bool {
     let basso = testo.to_lowercase();
     let mut parole = basso.split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty());
     let domanda = ["che ", "cosa", "come", "quant", "chi ", "perch", "dove", "qual", "quando", "in che", "a che", "con che", "posso", "si pu"].iter().any(|d| basso.trim_start().starts_with(d))
-        || ["dove ", " come si ", " clicco", " devo ", "spiegami", "insegnami", "fammi vedere come"].iter().any(|d| basso.contains(d));
+        || ["dove ", " come si ", " clicco", " devo ", "spiegami", "insegnami", "fammi vedere come"].iter().any(|d| basso.contains(d))
+        || ["è ", "e' ", "hai ", "sei ", "c'è ", "ci sono ", "non ", "si può "].iter().any(|d| basso.trim_start().starts_with(d));
     // «Aggiungi un evento», «rifai la battuta»: con Blender davanti non parlano della scena.
     const ALTROVE: &[&str] = &["battuta", "barzelletta", "storia", "ricerca", "ricerche", "domanda", "risposta", "appunto", "appunti", "post", "mail", "email", "messaggio", "evento", "appuntamento", "promemoria", "calendario", "cartella", "file", "ricordi", "memoria", "volume", "lista", "playlist", "preferiti", "carrello", "voce", "musica", "video", "pausa", "microfono", "schermo", "vedere", "ridere", "sentire"];
     // «Fai il tetto blu», «togli l'albero», «rendila più alta»: il verbo da solo non basta, conta di che cosa si parla.
@@ -981,6 +982,17 @@ pub fn vuole_un_segno(testo: &str) -> bool {
     let misura = tutte.windows(2).any(|d| ["più", "piu", "meno"].contains(&d[0]) && MISURE.iter().any(|m| radice(d[1], m)));
     let debole = tutte.iter().any(|p| DEBOLI.contains(p)) && (misura || tutte.iter().any(|p| DI_SCENA.iter().any(|r| *p != "con" && *p != "come" && *p != "neo" && radice(p, r))));
     !domanda && !tutte.iter().any(|p| ALTROVE.contains(p)) && (debole || parole.any(|p| VERBI.contains(&p)))
+}
+
+/// Dà per fatta una cosa, o dice che la sta facendo: senza un ordine partito non è vero. «Sono tre»,
+/// «dove lo metto?» e una risposta a voce no.
+pub fn si_vanta(frase: &str) -> bool {
+    const PAROLE: &[&str] = &["ecco", "eccolo", "eccola", "eccoli", "eccole", "fatto", "fatta", "fatti", "fatte", "pronto", "pronta", "aggiungo", "disegno", "ridisegno", "costruisco", "ricostruisco", "modello", "creo", "faccio", "rifaccio", "metto", "cambio", "coloro", "sposto", "ruoto", "giro", "tolgo", "levo", "elimino", "cancello", "alzo", "abbasso", "allargo", "allungo", "accorcio", "ingrandisco", "rimpicciolisco", "duplico", "dipingo", "rendo", "lavoro", "penso"];
+    const RADICI: &[&str] = &["aggiunt", "disegnat", "ridisegnat", "costruit", "creat", "mess", "cambiat", "colorat", "spostat", "ruotat", "girat", "tolt", "levat", "eliminat", "cancellat", "alzat", "abbassat", "allargat", "allungat", "accorciat", "ingrandit", "rimpicciolit", "duplicat", "dipint", "modellat", "rifatt"];
+    let basso = frase.to_lowercase();
+    // «Dove lo metto?» chiede e basta. «Ecco l'albero, ti piace?» no.
+    let dette = basso.split_inclusive(['.', '!', '?']).filter(|f| !f.ends_with('?') || f.trim_start().starts_with("ecco"));
+    dette.flat_map(|f| f.split(|c: char| !c.is_alphanumeric())).any(|p| PAROLE.contains(&p) || RADICI.iter().any(|r| p.strip_prefix(r).is_some_and(|c| ["o", "a", "i", "e"].contains(&c))))
 }
 
 /// Chiede un disegno o un modello e dice in quale programma: «costruisci una casa in Blender».
@@ -998,8 +1010,10 @@ pub fn lascia_un_segno(fatto: &str, blender: bool) -> bool {
     if !riuscito || prepara_soltanto(&fatto) || si_scorre(&fatto) {
         return false;
     }
-    if fatto.starts_with("press keys ") {
-        return blender;
+    if let Some(tasti) = fatto.strip_prefix("press keys ") {
+        // Annulla, elimina, duplica, incolla: «togli il cerchio» si fa anche così.
+        let cambiano = ["cmd+z", "ctrl+z", "cmd+shift+z", "ctrl+y", "delete", "backspace", "cmd+d", "ctrl+d", "cmd+x", "ctrl+x", "cmd+v", "ctrl+v"];
+        return blender || tasti.split([':', ',', ' ']).any(|t| cambiano.contains(&t));
     }
     if fatto.starts_with("click at ") {
         return !blender;
@@ -1427,9 +1441,9 @@ pub fn si_scherza(detto: &str) -> bool {
 /// Una domanda a cui si risponde a voce senza toccare niente: non ferma quello che si sta costruendo.
 pub fn si_risponde_accanto(detto: &str) -> bool {
     let testo = format!(" {} ", plain(detto));
-    let chiede = chiede_l_ora(detto) || si_scherza(detto) || [" che giorno e ", " quanti ne abbiamo ", " a che punto sei ", " come va ", " come stai ", " chi sei "].iter().any(|p| testo.contains(p));
+    let chiede = si_scherza(detto) || [" che ore sono ", " che ora e ", " che ore fa ", " dimmi l ora ", " che giorno e ", " quanti ne abbiamo ", " a che punto sei ", " come va ", " come stai ", " chi sei "].iter().any(|p| testo.contains(p));
     chiede && !vuole_un_segno(detto) && testo.split_whitespace().count() <= 14
-        && ![" apri ", " cerca ", " scrivi ", " vai ", " metti ", " manda ", " chiudi ", " poi ", " ferma ", " basta "].iter().any(|v| testo.contains(v))
+        && ![" apri ", " cerca ", " scrivi ", " vai ", " metti ", " manda ", " chiudi ", " poi ", " ferma ", " basta ", " ho ", " abbiamo ", " riunione ", " appuntamento ", " call "].iter().any(|v| testo.contains(v))
 }
 
 /// Non è il momento di scherzare: qualcosa non va, o si parla di cose serie.
@@ -1667,7 +1681,9 @@ mod tests {
         for accanto in ["Che ore sono adesso a Tokyo?", "Fammi ridere.", "Che giorno è oggi?", "A che punto sei?"] {
             assert!(si_risponde_accanto(accanto), "{accanto}");
         }
-        for altro in ["Dimmi che ore sono e poi apri YouTube", "Fai il tetto blu", "Aggiungi un albero", "Apri il sito con l'orario dei treni", "Fermati", "Cerca un volo per Tokyo"] {
+        assert!(si_vanta("Aggiungo un secondo albero a destra.") && si_vanta("Eccolo blu, la casa ha ancora il suo albero.") && si_vanta("Tolto.") && si_vanta("Ecco l'albero, ti piace?"));
+        assert!(!si_vanta("Dove lo metto?") && !si_vanta("Blender non c'è su questo PC.") && !si_vanta("Va bene, mi fermo qui.") && !si_vanta("Ci sono due alberi, uno a sinistra."));
+        for altro in ["A che ora ho la riunione domani?", "Dimmi che ore sono e poi apri YouTube", "Fai il tetto blu", "Aggiungi un albero", "Apri il sito con l'orario dei treni", "Fermati", "Cerca un volo per Tokyo"] {
             assert!(!si_risponde_accanto(altro), "{altro}");
         }
         assert!(e_serio("Non funziona, riprova") && !e_serio("Disegnami una casa"));

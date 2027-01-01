@@ -209,9 +209,9 @@ fn non_c_e(app: &str) -> String {
 }
 
 /// Da aggiungere alla domanda finché il foglio o la scena non sono stati toccati.
-const MANCA: &str = "\nAttento: per questa richiesta non hai ancora cambiato niente nel foglio o nella scena. Quello che si vede c'era già prima e non è opera tua. Per un disegno nuovo su un foglio già usato, prima press keys cmd+n e POI: sì. In Blender lavora sulla scena che c'è. Se davanti non c'è un'app da disegno e non ti hanno chiesto Blender, prima open Paintbrush e POI: sì.";
+const MANCA: &str = "\nAttento: per questa richiesta non hai ancora cambiato niente nel foglio o nella scena. Quello che si vede c'era già prima e non è opera tua. Per un disegno nuovo su un foglio già usato, prima press keys cmd+n e POI: sì. In Blender lavora sulla scena che c'è. Se davanti non c'è un'app da disegno e non ti hanno chiesto Blender, prima open Paintbrush e POI: sì. Se la richiesta non riguarda il foglio o la scena rispondi con un DI e basta.";
 /// Lo stesso al primo passo, quando lo schermo non si è ancora guardato.
-const SERVE: &str = "\nAttento: qui c'è da cambiare il foglio o la scena. Dopo il DI che lo annuncia ci vuole il FAI, anche se poco fa hai già fatto qualcosa di simile: un DI da solo non cambia niente.";
+const SERVE: &str = "\nAttento: se la richiesta vuole cambiare il foglio o la scena, dopo il DI che lo annuncia ci vuole il FAI, anche se poco fa hai già fatto qualcosa di simile: un DI da solo non cambia niente.";
 
 /// La richiesta vuole un segno in un'app da disegno e finora si è solo preparato il terreno. L'autoritratto
 /// vale da qualsiasi app: se Paintbrush non è davanti va ancora aperto. Lo stesso «costruisci una casa in Blender».
@@ -293,7 +293,7 @@ struct Turno {
     da_chiedere: Vec<(String, Riga)>,
     /// Una frase non detta perché il foglio non è ancora stato toccato.
     taciuta: Option<String>,
-    /// Ha fatto qualcosa che non passa dallo schermo: un ricordo, una ricerca, una domanda all'utente.
+    /// Ha fatto qualcosa che non passa dallo schermo: un ricordo, una ricerca, una risposta a voce.
     altro: bool,
 }
 
@@ -959,7 +959,7 @@ impl Regia {
         tokio::spawn(async move {
             let da = Instant::now();
             let mut r = Resoconto { richiesta: testo.clone(), ..Resoconto::default() };
-            let lavoro = if testo.to_lowercase().contains("punto") { "Blender sta ancora costruendo quello che ti hanno chiesto prima: di' questo." } else { "Rispondi solo alla domanda: di Blender e di quello che stai facendo non parlare." };
+            let lavoro = if ["punto", "come va"].iter().any(|p| testo.to_lowercase().contains(p)) { "Blender sta ancora costruendo quello che ti hanno chiesto prima: di' questo." } else { "Rispondi solo alla domanda: di Blender e di quello che stai facendo non parlare." };
             let domanda = format!("{}{}\n{lavoro} Scrivi un DI e basta, niente FAI e niente GUARDA.\nRichiesta: {testo}", regia.contesto(&testo).await, regia.umore(&testo));
             let ricordo = regia.ricordo();
             let (righe, mut arrivi) = mpsc::unbounded_channel();
@@ -970,12 +970,23 @@ impl Regia {
                     }
                 }
             };
-            let (esito, ()) = tokio::join!(regia.ultron.chiedi(&domanda, Vec::new(), &ricordo, righe), ascolta);
+            let ferma = async {
+                while regia.vale(giro) {
+                    tokio::time::sleep(Duration::from_millis(40)).await;
+                }
+            };
+            let esito = tokio::select! {
+                (esito, ()) = async { tokio::join!(regia.ultron.chiedi(&domanda, Vec::new(), &ricordo, righe), ascolta) } => esito,
+                // Una richiesta nuova o un «fermati»: la risposta non serve più.
+                () = ferma => Err(anyhow::anyhow!("stopped")),
+            };
             if let Err(e) = esito {
                 r.errore = Some(format!("{e:#}"));
                 if r.detto.is_empty() {
                     regia.dillo(giro, motore::a_parole(&e), &mut r, da);
                 }
+            } else if r.detto.is_empty() {
+                regia.dillo(giro, "Richiedimelo quando ho finito qui.".into(), &mut r, da);
             }
             r.totale_ms = da.elapsed().as_millis() as u64;
             tracing::info!("Accanto: {}", serde_json::to_string(&r).unwrap_or_default());
@@ -1366,6 +1377,7 @@ impl Regia {
         let davanti = |f: &WindowInfo| f.app.eq_ignore_ascii_case(NOME);
         let aperte = self.motore.finestre().await;
         if aperte.first().is_some_and(davanti) {
+            self.aspetta_che_risponda(giro, NOME).await?;
             return Ok(None);
         }
         let acceso = aperte.iter().any(davanti) || self.motore.altrove().await.iter().any(davanti);
@@ -1389,18 +1401,23 @@ impl Regia {
         // Appena acceso la finestra c'è già, ma i tasti non li sente ancora. La prima volta su Windows prepara la
         // scheda video e può metterci una decina di secondi.
         tokio::time::sleep(Duration::from_millis(if acceso { 250 } else { 1800 })).await;
+        self.aspetta_che_risponda(giro, NOME).await?;
+        Ok(None)
+    }
+
+    async fn aspetta_che_risponda(&self, giro: u64, nome: &str) -> Result<()> {
         let da = Instant::now();
         let mut lenta = false;
-        while !self.motore.risponde(NOME).await {
+        while !self.motore.risponde(nome).await {
             anyhow::ensure!(self.vale(giro), "stopped");
-            anyhow::ensure!(da.elapsed() < Duration::from_secs(40), "Blender non risponde");
+            anyhow::ensure!(da.elapsed() < Duration::from_secs(40), "{nome} non risponde");
             tokio::time::sleep(Duration::from_millis(150)).await;
             lenta = true;
         }
         if lenta {
             tokio::time::sleep(Duration::from_millis(900)).await;
         }
-        Ok(None)
+        Ok(())
     }
 
     /// Dice al modello dov'è il foglio. Con un disegno sopra il bianco che resta è più piccolo: vale il primo.
@@ -1908,6 +1925,8 @@ impl Regia {
             app_davanti = self.motore.finestre().await.into_iter().next().map_or_else(String::new, |f| f.app);
         }
         let mut gia: Vec<String> = Vec::new();
+        // Una ricerca o un compito imparato: da lì in poi quello che dice è il risultato, non un disegno.
+        let mut altro = false;
         for passo in 0..PASSI {
             if !self.vale(giro) {
                 return Ok(());
@@ -1916,7 +1935,7 @@ impl Regia {
             if let Some(f) = &foto {
                 app_davanti.clone_from(&f.window.app);
             }
-            let manca = da_toccare(&app_davanti, testo, &fatti);
+            let manca = !altro && da_toccare(&app_davanti, testo, &fatti);
             if manca {
                 domanda += &if foto.is_some() { adatta(MANCA) } else { SERVE.into() };
             }
@@ -1928,6 +1947,7 @@ impl Regia {
                 r.ordini.extend(t.esiti.into_iter().map(|(nome, _)| nome));
                 anyhow::bail!("run cancelled");
             }
+            altro |= t.altro;
             for (domanda, cosa) in std::mem::take(&mut t.da_chiedere) {
                 // Senza domanda si dice che cosa si è segnato o tolto, così un errore si sente subito.
                 let detto = format!("{}.", domanda.trim_end_matches('?'));
@@ -2172,6 +2192,8 @@ impl Regia {
         let mut in_corso: Option<Pin<Box<dyn Future<Output = (String, Result<Esito>)> + Send + '_>>> = None;
         // Nei passi di mezzo una frase aspetta: se dopo c'è un ordine non serve.
         let mut tenuta: Option<String> = None;
+        // Le frasi dette prima di toccare il foglio: si sente quella che annuncia, se poi un ordine parte.
+        let mut altre: Vec<String> = Vec::new();
         // Al primo passo la frase prima di un ordine è l'annuncio e si dice. Dopo non serve più.
         let annuncio = |tenuta: &mut Option<String>| tenuta.take().filter(|_| d.prima && d.manca);
         // Un ricordo che non si è potuto salvare ha già detto la sua: la frase dopo darebbe per fatto.
@@ -2213,7 +2235,7 @@ impl Regia {
                         }
                         if d.manca {
                             // Si dice quando parte un ordine: prima sarebbe un «ecco fatto» senza niente di fatto.
-                            tenuta.get_or_insert(frase);
+                            if tenuta.is_none() { tenuta = Some(frase) } else { altre.push(frase) }
                             continue;
                         }
                         if let Some(frase) = tenuta.take() {
@@ -2265,7 +2287,7 @@ impl Regia {
                     Some(Riga::Leggi(indirizzo)) => { tenuta = None; t.altro = true; if t.leggi.len() < 3 { t.leggi.push(indirizzo) } }
                     // «Ricordati queste due cose»: a volte il modello pensa a voce alta su un compito che non c'è.
                     Some(Riga::Rifai(nome)) if italiano::parla_di_memoria(d.richiesta) && self.ricordi.lock().compito(&nome).is_none() => {}
-                    Some(Riga::Rifai(nome)) => { tenuta = None; t.rifai = Some(nome) }
+                    Some(Riga::Rifai(nome)) => { tenuta = None; t.altro = true; t.rifai = Some(nome) }
                     // «Vai su Ansa e impara come si fa»: il compito è questo, e si impara quando è finito.
                     Some(Riga::Impara(nome, quante)) if quante <= 1 && !italiano::solo_da_imparare(d.richiesta) && italiano::parla_di_memoria(d.richiesta) => r.impara = Some(nome),
                     Some(riga @ (Riga::Ricorda(_) | Riga::Dimentica(_) | Riga::Impara(..))) => match self.tieni_a_mente(d.richiesta, riga) {
@@ -2309,13 +2331,16 @@ impl Regia {
             }
         }
         if let Some(frase) = tenuta.take() {
-            // «Dove lo metto?» è una domanda vera. «Ecco l'albero, ti piace?» no.
-            t.altro |= d.manca && frase.trim_end().strip_suffix('?').is_some_and(|f| !f.contains(['.', '!', '?', ':']) && !f.to_lowercase().contains("ecco"));
+            // «Dove lo metto?» e «sono due» si dicono. «Ecco l'albero» no: non è partito niente.
+            t.altro |= d.manca && !italiano::si_vanta(&frase) && !altre.iter().any(|f| italiano::si_vanta(f));
             if d.manca && !t.altro {
                 tracing::info!("Non ha ancora toccato il foglio, non lo dico: {}", self.nel_registro(&frase));
                 t.taciuta = Some(frase);
             } else {
                 self.dillo(giro, frase, r, da);
+                for frase in std::mem::take(&mut altre) {
+                    self.dillo(giro, frase, r, da);
+                }
             }
         }
         match guasto {
@@ -3326,6 +3351,8 @@ mod tests {
         assert!(da_toccare("Paintbrush", "Disegnami come sei fatto", &fatto("open Paintbrush")));
         assert!(!da_toccare("Paintbrush", "Disegnami come sei fatto", &fatto("draw 9,16,81,92: 32,14 68,14")));
         assert!(da_toccare("Paintbrush", "Disegnami una casa", &[]));
+        assert!(!da_toccare("Paintbrush", "Togli il cerchio rosso", &fatto("press keys cmd+z")));
+        assert!(!da_toccare("Paint", "Duplica il cerchio", &fatto("press keys ctrl+d")));
         assert!(!da_toccare("Google Chrome", "Scorri giù", &[]));
         assert!(da_toccare("Code", "Costruiscimi una casa in Blender", &[]));
         assert!(da_toccare("Code", "Costruiscimi una casa in Blender", &fatto("open Blender")));
@@ -3337,7 +3364,7 @@ mod tests {
         for si in ["Fai il tetto blu", "Togli l'albero", "Rendila più alta", "Mettici una bandiera rossa", "Cambia il colore della porta", "Falla più grande", "Fai le torri più alte"] {
             assert!(da_toccare("Blender", si, &[]), "{si}");
         }
-        for no in ["Fammi il giro del mattino", "Alza il volume", "Fammi ridere", "Metti in pausa il video", "Chiudi la finestra", "Fai una ricerca sui castelli", "Fammi vedere le mail", "Togli il microfono", "Perché il tetto è blu?", "Fammi il conto di ieri"] {
+        for no in ["Non aggiungere altro", "Hai finito di costruire?", "È difficile costruire una casa?", "Fammi il giro del mattino", "Alza il volume", "Fammi ridere", "Metti in pausa il video", "Chiudi la finestra", "Fai una ricerca sui castelli", "Fammi vedere le mail", "Togli il microfono", "Perché il tetto è blu?", "Fammi il conto di ieri"] {
             assert!(!da_toccare("Blender", no, &[]), "{no}");
         }
     }
