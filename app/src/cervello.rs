@@ -2,6 +2,7 @@
 //! resto sta ancora arrivando.
 
 use crate::rete;
+use crate::sistema::{self, adatta};
 use anyhow::{Context, Result};
 use buadive_core::ReasoningEffort;
 use buadive_providers::claude_stream::WarmClaudeClient;
@@ -250,17 +251,21 @@ const VIETATI: &[&str] = &[
     "Read(//**/id_ed25519*)", "Read(~/.*)", "Read(~/.*/**)",
 ];
 
-/// Di `~/Library` non si apre niente, a meno che le note stiano proprio lì: iCloud, Google Drive e Dropbox
-/// tengono le loro cartelle là dentro. Allora si chiude tutto quello che non è un documento.
+/// Della cartella dei programmi, `~/Library` sul Mac, non si apre niente, a meno che le note stiano proprio
+/// lì: iCloud, Google Drive e Dropbox tengono le loro cartelle là dentro. Allora si chiude tutto quello che
+/// non è un documento.
 fn vietati(note: &Path) -> Vec<String> {
-    let in_library = std::env::var_os("HOME").is_some_and(|casa| note.starts_with(Path::new(&casa).join("Library")));
-    let library: &[&str] = if in_library {
-        &["Accounts", "Application Support", "Caches", "Containers", "Cookies", "Group Containers", "Keychains", "Logs", "Mail", "Messages", "Preferences", "Safari"]
-    } else {
-        &[""]
-    };
-    let chiusi = library.iter().map(|c| if c.is_empty() { "Read(~/Library/**)".to_owned() } else { format!("Read(~/Library/{c}/**)") });
+    let (cartella, sue_parti) = sistema::DEI_PROGRAMMI;
+    let le_note_stanno_li = sistema::cartella("").is_some_and(|casa| note.starts_with(casa.join(cartella)));
+    let parti: &[&str] = if le_note_stanno_li { sue_parti } else { &[""] };
+    let chiusi = parti.iter().map(|c| if c.is_empty() { format!("Read(~/{cartella}/**)") } else { format!("Read(~/{cartella}/{c}/**)") });
     VIETATI.iter().map(|s| (*s).to_owned()).chain(chiusi).collect()
+}
+
+/// Tutte le istruzioni, come sono scritte qui: le prove controllano che ogni computer abbia le sue parole.
+#[cfg(test)]
+pub fn istruzioni() -> Vec<String> {
+    [ULTRON, AGIRE, NOTE, POSTA, LAVORO, GIUDIZIO, MODELLATORE].map(str::to_owned).to_vec()
 }
 
 fn opzioni(prompt: &str, strumenti: &str) -> Vec<String> {
@@ -397,12 +402,12 @@ async fn senza_rete(arrivato: &AtomicBool) {
 
 impl Cervello {
     pub fn ultron(modello: &str) -> Result<Self> {
-        Self::con(opzioni(&ULTRON.replace("{AGIRE}", AGIRE), ""), vuota(), modello)
+        Self::con(opzioni(&adatta(&ULTRON.replace("{AGIRE}", AGIRE)), ""), vuota(), modello)
     }
 
     /// Lavora nella cartella delle note, che può solo leggere. Non vede lo schermo e non comanda niente.
     pub fn note(modello: &str, note: &Path) -> Result<Self> {
-        let mut v = opzioni(&NOTE.replace("{DA_DOVE}", &da_dove(note)), "Read,Grep,Glob");
+        let mut v = opzioni(&adatta(NOTE).replace("{DA_DOVE}", &da_dove(note)), "Read,Grep,Glob");
         v.push("--disallowedTools".to_owned());
         v.extend(vietati(note));
         Self::con(v, note.to_owned(), modello)
@@ -636,7 +641,7 @@ fn leggi(riga: &str) -> Option<Riga> {
     let pieno = |f: fn(String) -> Riga| (!resto.is_empty() && !resto.eq_ignore_ascii_case("niente")).then(|| f(resto.to_owned()));
     match capo.as_str() {
         "DI" => pieno(Riga::Di),
-        "FAI" => pieno(Riga::Fai),
+        "FAI" => pieno(Riga::Fai).map(|_| Riga::Fai(sistema::ordine(resto))),
         // Solo un percorso: a volte il modello ci scrive perché non ha trovato niente.
         "FONTE" => pieno(Riga::Fonte).filter(|_| resto.rsplit_once('.').is_some_and(|(_, tipo)| (1..=5).contains(&tipo.len()) && tipo.chars().all(|c| c.is_ascii_alphanumeric()))),
         "NOTE" => pieno(Riga::Note),
@@ -760,7 +765,7 @@ impl Squadra {
     /// Vero solo con un sì chiaro. Senza risposta in tempo vale no.
     pub async fn l_ha_chiesto(self: Arc<Self>, richieste: &[String], passo: &str) -> bool {
         let elenco = richieste.iter().enumerate().map(|(i, r)| format!("{}. «{}»", i + 1, r.trim())).collect::<Vec<_>>().join("\n");
-        let domanda = GIUDIZIO.replace("{richieste}", &elenco).replace("{passo}", passo);
+        let domanda = adatta(GIUDIZIO).replace("{richieste}", &elenco).replace("{passo}", passo);
         match tokio::time::timeout(Duration::from_secs(12), self.chiedi(domanda, None)).await {
             Ok(Ok(r)) => ["sì", "si", "sì.", "si."].contains(&r.trim().to_lowercase().as_str()),
             _ => false,
@@ -883,12 +888,12 @@ mod tests {
     }
 
     #[test]
-    fn le_note_nel_cloud_si_leggono_e_il_resto_di_library_no() {
-        let casa = PathBuf::from(std::env::var_os("HOME").unwrap());
-        let tutto = "Read(~/Library/**)".to_owned();
+    fn le_note_nel_cloud_si_leggono_e_il_resto_dei_programmi_no() {
+        let (casa, (cartella, parti)) = (sistema::cartella("").unwrap(), sistema::DEI_PROGRAMMI);
+        let tutto = format!("Read(~/{cartella}/**)");
         assert!(vietati(&casa.join("Documents/Note")).contains(&tutto));
-        let icloud = vietati(&casa.join("Library/Mobile Documents/iCloud~md~obsidian/Documents/Note"));
-        assert!(!icloud.contains(&tutto) && icloud.contains(&"Read(~/Library/Keychains/**)".to_owned()) && icloud.contains(&"Read(//**/.env*)".to_owned()));
+        let li_dentro = vietati(&casa.join(cartella).join("Mobile Documents/iCloud~md~obsidian/Documents/Note"));
+        assert!(!li_dentro.contains(&tutto) && li_dentro.contains(&format!("Read(~/{cartella}/{}/**)", parti[0])) && li_dentro.contains(&"Read(//**/.env*)".to_owned()));
     }
 
     #[test]

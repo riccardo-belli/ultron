@@ -91,7 +91,7 @@ impl Prove {
             tracing::error!("Prova interrotta: {e:#}");
         }
         if std::env::var_os("ULTRON_PROVA_RESTA").is_none() {
-            app.exit(0);
+            crate::chiudi(&app);
         }
     }
 
@@ -182,7 +182,7 @@ impl Prove {
                 "app": davanti.app, "titolo": davanti.titolo, "url": davanti.indirizzo,
             }))?;
             if let Some(comando) = &passo.poi {
-                let _ = tokio::process::Command::new("/bin/zsh").args(["-c", comando]).status().await;
+                let _ = crate::sistema::a_riga_di_comando(comando).status().await;
             }
             while regia.voce.parla() && da.elapsed() < Duration::from_secs(40) {
                 tokio::time::sleep(Duration::from_millis(50)).await;

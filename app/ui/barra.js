@@ -169,7 +169,7 @@ const arrivi = {
     if (v.tacca) arrivi.tacca(v);
     microfono(v.ascolto); cambia(v.stato);
     if (v.chiave === false) scritta('Manca la chiave di Fish Audio', 'detto');
-    if (v.manca?.length) { scritta(`Manca il permesso: ${v.manca.join(' e ')}`, 'detto'); nota('Impostazioni di Sistema, Privacy e sicurezza'); }
+    if (v.manca?.length) { scritta(`Manca il permesso: ${v.manca.join(' e ')}`, 'detto'); nota(v.dove); }
   },
   tacca({ tacca }) {
     radice.dataset.tacca = tacca.larga > 0 ? 'si' : 'no';
@@ -203,7 +203,8 @@ invoke('foto').then((v) => arrivi.tutto(v));
 $('modulo').addEventListener('submit', (e) => {
   e.preventDefault();
   const testo = $('campo').value.trim();
-  if (testo) { $('campo').value = ''; $('campo').blur(); centro(false); invoke('invia', { testo }); }
+  // La richiesta può riguardare la finestra in cui si stava lavorando: la tastiera torna lì prima.
+  if (testo) { $('campo').value = ''; $('campo').blur(); centro(false); invoke('restituisci').then(() => invoke('invia', { testo })); }
 });
 $('testo').addEventListener('click', () => { scritta('', ''); nota(''); $('campo').focus(); });
 $('microfono').addEventListener('click', () => invoke('microfono'));
@@ -218,6 +219,8 @@ $('apri').addEventListener('click', () => centro(!aperto));
 $('occhio').addEventListener('click', () => centro(!aperto));
 $('si').addEventListener('click', () => invoke('conferma', { si: true }));
 $('no').addEventListener('click', () => invoke('conferma', { si: false }));
+// Un pulsante della capsula non tiene la tastiera per sé.
+$('capsula').addEventListener('click', (e) => { if (e.target.closest('button') && !aperto) invoke('restituisci'); });
 $('campo').addEventListener('focus', forma);
 $('campo').addEventListener('blur', forma);
 addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; if (aperto) centro(false); else { $('campo').blur(); invoke('ferma'); } });
