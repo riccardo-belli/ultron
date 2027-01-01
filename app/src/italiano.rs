@@ -970,8 +970,17 @@ pub fn vuole_un_segno(testo: &str) -> bool {
     let domanda = ["che ", "cosa", "come", "quant", "chi ", "perch", "dove", "qual", "quando", "in che", "a che", "con che", "posso", "si pu"].iter().any(|d| basso.trim_start().starts_with(d))
         || ["dove ", " come si ", " clicco", " devo ", "spiegami", "insegnami", "fammi vedere come"].iter().any(|d| basso.contains(d));
     // «Aggiungi un evento», «rifai la battuta»: con Blender davanti non parlano della scena.
-    const ALTROVE: &[&str] = &["battuta", "barzelletta", "storia", "ricerca", "ricerche", "domanda", "risposta", "appunto", "appunti", "post", "mail", "email", "messaggio", "evento", "appuntamento", "promemoria", "calendario", "cartella", "file", "ricordi", "memoria", "volume", "lista", "playlist", "preferiti", "carrello"];
-    !domanda && !basso.split(|c: char| !c.is_alphanumeric()).any(|p| ALTROVE.contains(&p)) && parole.any(|p| VERBI.contains(&p))
+    const ALTROVE: &[&str] = &["battuta", "barzelletta", "storia", "ricerca", "ricerche", "domanda", "risposta", "appunto", "appunti", "post", "mail", "email", "messaggio", "evento", "appuntamento", "promemoria", "calendario", "cartella", "file", "ricordi", "memoria", "volume", "lista", "playlist", "preferiti", "carrello", "voce", "musica", "video", "pausa", "microfono", "schermo", "vedere", "ridere", "sentire"];
+    // «Fai il tetto blu», «togli l'albero», «rendila più alta»: il verbo da solo non basta, conta di che cosa si parla.
+    const DEBOLI: &[&str] = &["fai", "fallo", "falla", "falle", "falli", "fammi", "fammelo", "fammela", "metti", "mettici", "mettilo", "mettila", "cambia", "cambialo", "cambiala", "rendi", "rendilo", "rendila", "togli", "toglilo", "togline", "leva", "elimina", "cancella", "gira", "giralo", "girala", "allarga", "allunga", "accorcia", "ingrandisci", "ingrandiscilo", "ingrandiscila", "rimpicciolisci", "alza", "abbassa", "duplica"];
+    const DI_SCENA: &[&str] = &["blu", "azzurr", "ross", "verd", "giall", "bianc", "ner", "arancion", "viola", "rosa", "grigi", "marron", "dorat", "oro", "argent", "color", "albero", "alberi", "tett", "mur", "porta", "porte", "sole", "luna", "stell", "nuvol", "casa", "casetta", "castell", "torr", "camino", "staccionat", "fior", "prat", "cub", "sfer", "cilindr", "con", "piramid", "bandier", "pont", "gradin", "scal", "ruot", "rett", "cerchi", "line"];
+    const MISURE: &[&str] = &["grand", "piccol", "alt", "bass", "larg", "strett", "lung", "cort", "scur", "chiar", "spess", "sottil"];
+    let tutte: Vec<&str> = basso.split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty()).collect();
+    // La radice con la sua desinenza: «rosso» e «rosse» sì, «nervoso» e «conto» no.
+    let radice = |p: &str, r: &str| p.strip_prefix(r).is_some_and(|coda| coda.len() <= 2 && coda.chars().all(|c| "aeiouh".contains(c)));
+    let misura = tutte.windows(2).any(|d| ["più", "piu", "meno"].contains(&d[0]) && MISURE.iter().any(|m| radice(d[1], m)));
+    let debole = tutte.iter().any(|p| DEBOLI.contains(p)) && (misura || tutte.iter().any(|p| DI_SCENA.iter().any(|r| *p != "con" && *p != "come" && *p != "neo" && radice(p, r))));
+    !domanda && !tutte.iter().any(|p| ALTROVE.contains(p)) && (debole || parole.any(|p| VERBI.contains(&p)))
 }
 
 /// Chiede un disegno o un modello e dice in quale programma: «costruisci una casa in Blender».
@@ -1415,6 +1424,14 @@ pub fn si_scherza(detto: &str) -> bool {
     ["barzelletta", "barzellette", "una battuta", "una freddura", "fammi ridere", "facci ridere", "fai ridere", "una risata", "qualcosa di divertente", "fai il simpatico", "prendimi in giro"].iter().any(|v| testo.contains(&format!(" {v} ")))
 }
 
+/// Una domanda a cui si risponde a voce senza toccare niente: non ferma quello che si sta costruendo.
+pub fn si_risponde_accanto(detto: &str) -> bool {
+    let testo = format!(" {} ", plain(detto));
+    let chiede = chiede_l_ora(detto) || si_scherza(detto) || [" che giorno e ", " quanti ne abbiamo ", " a che punto sei ", " come va ", " come stai ", " chi sei "].iter().any(|p| testo.contains(p));
+    chiede && !vuole_un_segno(detto) && testo.split_whitespace().count() <= 14
+        && ![" apri ", " cerca ", " scrivi ", " vai ", " metti ", " manda ", " chiudi ", " poi ", " ferma ", " basta "].iter().any(|v| testo.contains(v))
+}
+
 /// Non è il momento di scherzare: qualcosa non va, o si parla di cose serie.
 pub fn e_serio(detto: &str) -> bool {
     let testo = format!(" {} ", plain(detto));
@@ -1647,6 +1664,12 @@ mod tests {
             assert!(!si_ritrae(no), "{no}");
         }
         assert!(si_scherza("Raccontami una barzelletta") && !si_scherza("Apri il sito delle battute di caccia"));
+        for accanto in ["Che ore sono adesso a Tokyo?", "Fammi ridere.", "Che giorno è oggi?", "A che punto sei?"] {
+            assert!(si_risponde_accanto(accanto), "{accanto}");
+        }
+        for altro in ["Dimmi che ore sono e poi apri YouTube", "Fai il tetto blu", "Aggiungi un albero", "Apri il sito con l'orario dei treni", "Fermati", "Cerca un volo per Tokyo"] {
+            assert!(!si_risponde_accanto(altro), "{altro}");
+        }
         assert!(e_serio("Non funziona, riprova") && !e_serio("Disegnami una casa"));
         // La storia non passa dai comandi di tutti i giorni.
         for t in ["Ti ricordi la casa di ieri?", "Che cosa abbiamo fatto ieri?", "Che ti ho chiesto l'altro giorno?"] {

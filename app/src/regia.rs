@@ -77,6 +77,8 @@ pub struct Regia {
     modellista: Arc<Squadra>,
     /// L'ultimo modello costruito, per cambiarlo o aggiungerci qualcosa.
     costruito: Mutex<Vec<Pezzo>>,
+    /// In Blender sta crescendo un modello: il mouse è già libero e una domanda può avere risposta intanto.
+    costruisce: AtomicBool,
     /// Uno alla volta: chi apre i collegamenti e chi fa la domanda. Quali dei due rispondono.
     posta_pronta: tokio::sync::Mutex<Collegati>,
     /// L'ultima volta che si è provato ad aprirli e non sono arrivati tutti e due.
@@ -209,7 +211,7 @@ fn non_c_e(app: &str) -> String {
 /// Da aggiungere alla domanda finché il foglio o la scena non sono stati toccati.
 const MANCA: &str = "\nAttento: per questa richiesta non hai ancora cambiato niente nel foglio o nella scena. Quello che si vede c'era già prima e non è opera tua. Per un disegno nuovo su un foglio già usato, prima press keys cmd+n e POI: sì. In Blender lavora sulla scena che c'è. Se davanti non c'è un'app da disegno e non ti hanno chiesto Blender, prima open Paintbrush e POI: sì.";
 /// Lo stesso al primo passo, quando lo schermo non si è ancora guardato.
-const SERVE: &str = "\nAttento: qui c'è da cambiare il foglio o la scena, quindi serve un ordine, anche se poco fa hai già fatto qualcosa di simile. Un DI da solo non cambia niente.";
+const SERVE: &str = "\nAttento: qui c'è da cambiare il foglio o la scena. Dopo il DI che lo annuncia ci vuole il FAI, anche se poco fa hai già fatto qualcosa di simile: un DI da solo non cambia niente.";
 
 /// La richiesta vuole un segno in un'app da disegno e finora si è solo preparato il terreno. L'autoritratto
 /// vale da qualsiasi app: se Paintbrush non è davanti va ancora aperto. Lo stesso «costruisci una casa in Blender».
@@ -590,6 +592,7 @@ impl Regia {
             io: std::sync::OnceLock::new(),
             motore, voce, ultron, note, posta, giudice, modellista, cartella, schermo,
             costruito: Mutex::default(),
+            costruisce: AtomicBool::new(false),
             posta_pronta: tokio::sync::Mutex::default(),
             posta_mancata: Mutex::default(),
             a_parte: Mutex::default(),
@@ -849,6 +852,10 @@ impl Regia {
             // Vale una volta sola.
             lasciato = self.interrotto.lock().take().filter(|(quando, _)| quando.elapsed() < Duration::from_secs(180)).map(|(_, ordine)| ordine);
         }
+        if self.costruisce.load(SeqCst) && lasciato.is_none() && italiano::si_risponde_accanto(&testo) {
+            self.accanto(testo);
+            return;
+        }
         self.ferma();
         *self.interrotto.lock() = None;
         if lasciato.is_none() {
@@ -941,6 +948,45 @@ impl Regia {
                 *regia.attivita.lock() = Instant::now();
                 regia.mostra(json!({"tipo": "bersaglio", "rect": null}));
                 regia.aggiorna();
+            }
+            regia.racconto(r);
+        });
+    }
+
+    /// «Che ore sono a Tokyo?» mentre in Blender cresce un castello: si risponde e il castello va avanti.
+    fn accanto(self: &Arc<Self>, testo: String) {
+        let (regia, giro) = (Arc::clone(self), self.giro.load(SeqCst));
+        tokio::spawn(async move {
+            let da = Instant::now();
+            let mut r = Resoconto { richiesta: testo.clone(), ..Resoconto::default() };
+            let domanda = format!(
+                "{}{}\nStai costruendo in Blender quello che ti hanno chiesto prima e il lavoro va avanti da solo: non dire che è finito. Rispondi a questa domanda con un DI e basta, niente FAI e niente GUARDA.\nRichiesta: {testo}",
+                regia.contesto(&testo).await, regia.umore(&testo)
+            );
+            let ricordo = regia.ricordo();
+            let (righe, mut arrivi) = mpsc::unbounded_channel();
+            let ascolta = async {
+                while let Some(riga) = arrivi.recv().await {
+                    if let Riga::Di(frase) = riga {
+                        regia.dillo(giro, frase, &mut r, da);
+                    }
+                }
+            };
+            let (esito, ()) = tokio::join!(regia.ultron.chiedi(&domanda, Vec::new(), &ricordo, righe), ascolta);
+            if let Err(e) = esito {
+                r.errore = Some(format!("{e:#}"));
+                if r.detto.is_empty() {
+                    regia.dillo(giro, motore::a_parole(&e), &mut r, da);
+                }
+            }
+            r.totale_ms = da.elapsed().as_millis() as u64;
+            tracing::info!("Accanto: {}", serde_json::to_string(&r).unwrap_or_default());
+            if r.errore.is_none() && !r.detto.is_empty() {
+                let mut memoria = regia.memoria.lock();
+                memoria.push_back((testo, da_tenere(&r.detto.join(" "), &r.ordini)));
+                if memoria.len() > 6 {
+                    memoria.pop_front();
+                }
             }
             regia.racconto(r);
         });
@@ -1238,6 +1284,15 @@ impl Regia {
                 self.0.abort();
             }
         }
+        /// Finché cresce, una domanda non lo ferma.
+        struct Cresce<'a>(&'a AtomicBool);
+        impl Drop for Cresce<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, SeqCst);
+            }
+        }
+        self.costruisce.store(true, SeqCst);
+        let _cresce = Cresce(&self.costruisce);
         let prima = self.costruito.lock().clone();
         let mut domanda = String::new();
         if !prima.is_empty() {
@@ -2191,6 +2246,10 @@ impl Regia {
                         } else if italiano::ordine_e_video(&ordine).is_some() || ordine.starts_with("reply to comment") || ordine.starts_with("more comments") {
                             t.speciale = Some(ordine);
                         } else {
+                            // Un modello ci mette qualche secondo: in silenzio sembrerebbe non aver sentito.
+                            if r.detto.is_empty() && ordine.to_lowercase().starts_with("build in blender") {
+                                self.dillo(giro, "Ci lavoro.".into(), r, da);
+                            }
                             t.ordinati += 1;
                             coda.push_back(ordine);
                         }
@@ -3277,6 +3336,12 @@ mod tests {
         assert!(da_toccare("Blender", "Aggiungi un altro albero a destra", &[]));
         assert!(!da_toccare("Blender", "Aggiungi un evento al calendario", &[]));
         assert!(!da_toccare("Blender", "Rifai la battuta di prima", &[]));
+        for si in ["Fai il tetto blu", "Togli l'albero", "Rendila più alta", "Mettici una bandiera rossa", "Cambia il colore della porta", "Falla più grande", "Fai le torri più alte"] {
+            assert!(da_toccare("Blender", si, &[]), "{si}");
+        }
+        for no in ["Fammi il giro del mattino", "Alza il volume", "Fammi ridere", "Metti in pausa il video", "Chiudi la finestra", "Fai una ricerca sui castelli", "Fammi vedere le mail", "Togli il microfono", "Perché il tetto è blu?", "Fammi il conto di ieri"] {
+            assert!(!da_toccare("Blender", no, &[]), "{no}");
+        }
     }
 
     #[test]
