@@ -27,7 +27,15 @@ def scrivi(esito):
     provvisorio = os.path.join(CARTELLA, "blender-esito.tmp")
     with open(provvisorio, "w", encoding="utf-8") as f:
         json.dump(esito, f)
-    os.replace(provvisorio, os.path.join(CARTELLA, "blender-esito.json"))
+    for prova in range(50):
+        try:
+            os.replace(provvisorio, os.path.join(CARTELLA, "blender-esito.json"))
+            return
+        except PermissionError:
+            # Windows non cambia un file mentre qualcuno lo legge.
+            if prova == 49:
+                raise
+            time.sleep(0.01)
 
 
 def mesh_di(forma, nome, lati):

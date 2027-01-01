@@ -9,6 +9,7 @@ use crate::mano::{self, Gesto, Modello, Pezzo};
 use crate::motore::{self, Esito, Motore};
 use crate::rete;
 use crate::ricordi::{Compito, Quale, Ricordi, si_rifa_uguale, somiglia};
+use crate::sistema::{self, adatta};
 use crate::storia::{self, Episodio, Storia};
 use crate::voce::Voce;
 use anyhow::Result;
@@ -21,7 +22,7 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -174,13 +175,11 @@ const CITTA: [(&str, &str); 24] = [
     ("Sydney", "Australia/Sydney"), ("Auckland", "Pacific/Auckland"),
 ];
 
-/// L'ora di adesso nelle città più chieste, dai fusi orari del Mac.
+/// L'ora di adesso nelle città più chieste, dai fusi orari del computer.
 async fn ore_nel_mondo() -> String {
     let lettura = CITTA.map(|(citta, fuso)| async move {
-        let uscita = tokio::process::Command::new("/bin/date").env("TZ", fuso).env("LC_ALL", "C").arg("+%u %H:%M").output().await.ok()?;
-        let testo = String::from_utf8(uscita.stdout).ok()?;
-        let (giorno, ora) = testo.trim().split_once(' ')?;
-        Some(format!("{citta} {ora} di {}", GIORNI.get(giorno.parse::<usize>().ok()?.checked_sub(1)?)?))
+        let (giorno, ora) = sistema::ora(fuso).await?;
+        Some(format!("{citta} {ora} di {}", GIORNI.get(giorno)?))
     });
     let mut righe = Vec::new();
     for l in lettura.map(tokio::spawn) {
@@ -198,6 +197,13 @@ struct Risposta {
     manda: bool,
     /// Il nome detto non è quello dell'autore, è solo il più simile.
     vicino: bool,
+}
+
+/// Come finisce la frase di un'app che non c'è: da lì si capisce che guardare lo schermo non serve.
+static FRA_LE_APP: LazyLock<String> = LazyLock::new(|| adatta("fra le app del Mac."));
+
+fn non_c_e(app: &str) -> String {
+    format!("Non trovo {app} {}", *FRA_LE_APP)
 }
 
 /// Da aggiungere alla domanda finché il foglio o la scena non sono stati toccati.
@@ -656,7 +662,7 @@ impl Regia {
     }
 
     pub fn foto(&self) -> Value {
-        json!({"tipo": "tutto", "stato": *self.stato.lock(), "ascolto": self.voce.ascolto.is_listening(), "manca": self.motore.manca(), "chiave": self.voce.ha_la_chiave(), "tacca": crate::finestre::tacca()})
+        json!({"tipo": "tutto", "stato": *self.stato.lock(), "ascolto": self.voce.ascolto.is_listening(), "manca": self.motore.manca(), "chiave": self.voce.ha_la_chiave(), "dove": sistema::PERMESSI, "tacca": crate::finestre::tacca()})
     }
 
     /// Toglie tutto quello che si è fatto insieme, anche dalla conversazione in corso e dai registri.
@@ -880,7 +886,7 @@ impl Regia {
                     None if r.fallita => regia.dillo(giro, "Non l'ho portato a termine, quindi non lo imparo.".into(), &mut r, da),
                     // In questo turno non si è fatto niente: si parlava di quello di prima.
                     None => if let Tenuto::Invece(frase) = regia.tieni_a_mente(&testo, Riga::Impara(nome, 1)) { regia.dillo(giro, frase, &mut r, da) },
-                    Some(Err(_)) => regia.dillo(giro, "Non riesco a salvarlo sul Mac.".into(), &mut r, da),
+                    Some(Err(_)) => regia.dillo(giro, adatta("Non riesco a salvarlo sul Mac."), &mut r, da),
                     Some(Ok(_)) => {}
                 }
             }
@@ -1052,7 +1058,7 @@ impl Regia {
                 let nostro = match abbona { Some(no) => Some(no), None => self.nostro(giro, &ordine).await };
                 let esito = match (nostro, italiano::app_che_manca(&ordine)) {
                     (Some(esito), _) => esito,
-                    (None, Some(app)) => Ok(Esito { frase: Some(format!("Non trovo {app} fra le app del Mac.")), ..Esito::default() }),
+                    (None, Some(app)) => Ok(Esito { frase: Some(non_c_e(app)), ..Esito::default() }),
                     (None, None) => self.esegui(giro, &ordine).await,
                 };
                 (ordine, esito)
@@ -1084,9 +1090,9 @@ impl Regia {
             let cartella = ["Downloads", "Documents", "Desktop", "Pictures", "Movies", "Music"].into_iter().find(|c| c.to_lowercase() == nome || c.to_lowercase().trim_end_matches('s') == nome)?;
             return Some(self.motore.cartella(cartella, &|| self.vale(giro)).await);
         }
-        // Un'app scaricata e mai spostata fra le Applicazioni sta ancora nei Download, o nel suo disco.
-        if let Some(app) = italiano::app_che_manca(ordine) && let Ok(Some(file)) = self.motore.trova_file(&format!("{app}.app")).await {
-            return Some(self.motore.apri_file(&file, &|| self.vale(giro)).await);
+        // Un'app scaricata e mai installata sta ancora nei Download, o nel suo disco.
+        if let Some(app) = italiano::app_che_manca(ordine) && let Ok(Some(file)) = self.motore.trova_file(&format!("{app}{}", sistema::PROGRAMMA)).await {
+            return Some(self.apri_file(giro, &file).await);
         }
         if let Some(nome) = dopo("open app") && reflexdesk::navigation::installed_application(&nome).is_some() {
             return Some(self.porta_app(giro, &nome).await);
@@ -1097,13 +1103,7 @@ impl Regia {
                 Ok(None) => return Some(Ok(Esito { frase: Some(format!("Un file che si chiama {nome} non lo trovo.")), ..Esito::default() })),
                 Err(e) => return Some(Err(e)),
             };
-            if motore::esegue(&file) {
-                let nome = file.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned();
-                if let Err(e) = self.consenso(giro, format!("{nome} fa partire dei comandi sul Mac. Lo apro?"), &format!("si apre il file «{nome}», che esegue subito dei comandi sul Mac"), "Quel file fa partire dei comandi appena si apre e non me l'hai chiesto, quindi mi fermo.").await {
-                    return Some(Err(e));
-                }
-            }
-            return Some(self.motore.apri_file(&file, &|| self.vale(giro)).await);
+            return Some(self.apri_file(giro, &file).await);
         }
         if basso.starts_with("build ") && basso.contains("blender") {
             let cosa = ordine.split_once(':').map_or(ordine, |(_, c)| c).trim();
@@ -1293,6 +1293,15 @@ impl Regia {
         esito
     }
 
+    /// Apre un file trovato per nome. Uno che esegue qualcosa appena si apre vuole che l'utente l'abbia chiesto.
+    async fn apri_file(&self, giro: u64, file: &Path) -> Result<Esito> {
+        if motore::esegue(file) {
+            let nome = file.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            self.consenso(giro, adatta(&format!("{nome} fa partire dei comandi sul Mac. Lo apro?")), &adatta(&format!("si apre il file «{nome}», che esegue subito dei comandi sul Mac")), "Quel file fa partire dei comandi appena si apre e non me l'hai chiesto, quindi mi fermo.").await?;
+        }
+        self.motore.apri_file(file, &|| self.vale(giro)).await
+    }
+
     /// Porta davanti Blender, aprendolo se serve. Quello che torna è il motivo per cui non c'è.
     async fn blender_davanti(&self, giro: u64) -> Result<Option<Esito>> {
         const NOME: &str = "Blender";
@@ -1305,10 +1314,10 @@ impl Regia {
         // Può non essere fra le Applicazioni: scaricato e mai spostato, sta ancora nel suo disco.
         let esito = if italiano::app_che_manca("open Blender").is_none() {
             self.porta_app(giro, NOME).await?
-        } else if let Some(file) = self.motore.trova_file("Blender.app").await? {
-            self.motore.apri_file(&file, &|| self.vale(giro)).await?
+        } else if let Some(file) = self.motore.trova_file(&format!("{NOME}{}", sistema::PROGRAMMA)).await? {
+            self.apri_file(giro, &file).await?
         } else {
-            return Ok(Some(Esito { frase: Some("Non trovo Blender fra le app del Mac.".into()), ..Esito::default() }));
+            return Ok(Some(Esito { frase: Some(non_c_e(NOME)), ..Esito::default() }));
         };
         if esito.frase.is_some() {
             return Ok(Some(esito));
@@ -1338,6 +1347,7 @@ impl Regia {
         *tenuto = foglio.map(|r| (foto.window.id, r));
         let Some(r) = foglio else { return String::new() };
         let gia = if usato == Some(true) && !toccato { " Sopra c'è già un disegno di prima. Se ne vogliono uno nuovo il primo ordine è press keys cmd+n con POI: sì, anche quando quello che c'è gli somiglia. Se vogliono cambiare quello che c'è, disegna qui." } else { "" };
+        let gia = adatta(gia);
         format!("\nIl foglio bianco è {:.0},{:.0},{:.0},{:.0}: sono i primi quattro numeri di draw.{gia}", r.x, r.y, r.x + r.w, r.y + r.h)
     }
 
@@ -1352,7 +1362,7 @@ impl Regia {
                 return Ok(Esito { verificato: true, ..Esito::default() });
             }
         }
-        Ok(Esito { frase: Some(format!("{app} è in un altro spazio e non viene davanti.")), ..Esito::default() })
+        Ok(Esito { frase: Some(adatta(&format!("{app} è in un altro spazio e non viene davanti."))), ..Esito::default() })
     }
 
     /// La pagina dell'ultima ricerca finita, o dell'ultima su quell'argomento.
@@ -1619,12 +1629,12 @@ impl Regia {
             let prima = buadive_voice::change_loudness(0);
             let volume = buadive_voice::change_loudness(quanto);
             tracing::info!("La voce è al {volume} per cento");
-            self.dillo(giro, match (volume == prima, quanto < 0) {
+            self.dillo(giro, adatta(match (volume == prima, quanto < 0) {
                 (false, true) => "Parlo più piano.",
                 (false, false) => "Parlo più forte.",
                 (true, true) => "Più piano di così non mi senti.",
                 (true, false) => "Sono già al massimo. Alza il volume del Mac.",
-            }.into(), r, da);
+            }), r, da);
             return Ok(());
         }
         if let Some(che) = italiano::dei_download(testo) {
@@ -1751,7 +1761,7 @@ impl Regia {
         let motivo = match self.agisci(giro, azione, r).await {
             Ok(Esito { frase: None, .. }) => return Ok(()),
             // Un'app che non c'è non compare guardando lo schermo, e una scheda da chiudere nemmeno.
-            Ok(Esito { frase: Some(frase), .. }) if frase.contains("fra le app del Mac") || frase.contains(SCHEDA) => {
+            Ok(Esito { frase: Some(frase), .. }) if frase.ends_with(&*FRA_LE_APP) || frase.contains(SCHEDA) => {
                 self.dillo(giro, frase, r, da);
                 return Ok(());
             }
@@ -1816,7 +1826,7 @@ impl Regia {
         }
         domanda += self.umore(testo);
         if italiano::si_ritrae(testo) {
-            domanda += VOLTO;
+            domanda += &adatta(VOLTO);
         }
         domanda += &format!("\nRichiesta: {testo}");
         let mut fatti: Vec<String> = Vec::new();
@@ -1835,7 +1845,7 @@ impl Regia {
             }
             let manca = da_toccare(&app_davanti, testo, &fatti);
             if manca {
-                domanda += MANCA;
+                domanda += &adatta(MANCA);
             }
             let mut t = self.ascolta_il_modello(giro, cervello, Domanda { testo: std::mem::take(&mut domanda), immagini: std::mem::take(&mut immagini), ricordo: &ricordo, foto: foto.as_ref(), richiesta: testo, prima: passo == 0, gia: &gia, manca }, da, r).await?;
             if !self.vale(giro) {
@@ -1857,7 +1867,7 @@ impl Regia {
                     Riga::Dimentica(ricordo) => (self.ricordi.lock().togli(&ricordo), "Dimenticato."),
                     _ => continue,
                 };
-                self.dillo(giro, match esito { Ok(()) if self.chiede => frase.into(), Ok(()) => detto, Err(_) => "Non riesco a salvarlo sul Mac.".into() }, r, da);
+                self.dillo(giro, match esito { Ok(()) if self.chiede => frase.into(), Ok(()) => detto, Err(_) => adatta("Non riesco a salvarlo sul Mac.") }, r, da);
             }
             for compito in std::mem::take(&mut t.lavori) {
                 let compito = if self.riservato.load(SeqCst) { senza_numeri_altrui(&compito, testo) } else { compito };
@@ -2486,7 +2496,7 @@ impl Regia {
             Ok(()) => Tenuto::Fatto,
             Err(e) => {
                 tracing::warn!("Ricordi: {e:#}");
-                Tenuto::Invece("Non riesco a salvarlo sul Mac.".into())
+                Tenuto::Invece(adatta("Non riesco a salvarlo sul Mac."))
             }
         }
     }
@@ -3202,7 +3212,7 @@ impl Regia {
                     guasto = s.last_error;
                     if let Some(errore) = &guasto {
                         tracing::warn!("Ascolto: {errore}");
-                        regia.mostra(json!({"tipo": "avviso", "testo": if errore.contains("Mic error") { "Non sento il microfono. Controlla quello scelto in Impostazioni, Suono." } else { "La trascrizione non parte. Riapri Ultron." }}));
+                        regia.mostra(json!({"tipo": "avviso", "testo": if errore.contains("Mic error") { format!("Non sento il microfono. Controlla quello scelto in {}.", sistema::SCELTA_DEL_MICROFONO) } else { "La trascrizione non parte. Riapri Ultron.".into() }}));
                     }
                 }
                 if s.partial_transcript != prima {

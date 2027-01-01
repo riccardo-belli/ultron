@@ -1,6 +1,7 @@
 //! Firecrawl: cerca su internet e legge una pagina senza aprire niente sullo schermo. Passa dal suo
 //! programma, che ha già l'accesso dell'utente: qui non passano chiavi.
 
+use crate::sistema;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
@@ -17,13 +18,7 @@ struct Programma {
 }
 
 static PROGRAMMA: LazyLock<Option<Programma>> = LazyLock::new(|| {
-    let casa = PathBuf::from(std::env::var_os("HOME")?);
-    let strade: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    let trova = |nome: &str, altri: Vec<PathBuf>| strade.iter().map(|c| c.join(nome)).chain(altri).find(|f| f.is_file()).and_then(|f| f.canonicalize().ok());
-    // Aperto dal Finder, Ultron non ha le cartelle del Terminale.
-    let cli = trova("firecrawl", vec![casa.join(".npm-global/bin/firecrawl"), "/usr/local/bin/firecrawl".into(), "/opt/homebrew/bin/firecrawl".into()])?;
-    let node = trova("node", vec![casa.join(".local/share/fnm/aliases/default/bin/node"), "/opt/homebrew/bin/node".into(), "/usr/local/bin/node".into()])?;
-    Some(Programma { node, cli })
+    sistema::firecrawl().map(|(node, cli)| Programma { node, cli })
 });
 
 pub fn c_e() -> bool {
@@ -33,8 +28,9 @@ pub fn c_e() -> bool {
 async fn lancia(argomenti: &[&str], entro: Duration) -> Result<String> {
     let p = PROGRAMMA.as_ref().context("Firecrawl non è installato")?;
     let mut comando = tokio::process::Command::new(&p.node);
+    sistema::nascosto(&mut comando);
     comando.arg(&p.cli).args(argomenti).env_clear().current_dir(std::env::temp_dir()).stdin(std::process::Stdio::null()).kill_on_drop(true);
-    for nome in ["HOME", "USER", "TMPDIR", "LANG"] {
+    for nome in sistema::AMBIENTE {
         if let Some(v) = std::env::var_os(nome) {
             comando.env(nome, v);
         }
