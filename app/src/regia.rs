@@ -1058,7 +1058,7 @@ impl Regia {
                 let nostro = match abbona { Some(no) => Some(no), None => self.nostro(giro, &ordine).await };
                 let esito = match (nostro, italiano::app_che_manca(&ordine)) {
                     (Some(esito), _) => esito,
-                    (None, Some(app)) => Ok(Esito { frase: Some(non_c_e(&app)), ..Esito::default() }),
+                    (None, Some(app)) => Ok(Esito { frase: Some(non_c_e(app)), ..Esito::default() }),
                     (None, None) => self.esegui(giro, &ordine).await,
                 };
                 (ordine, esito)

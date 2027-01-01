@@ -43,7 +43,7 @@ pub struct Prove {
 
 pub fn prepara() -> Result<(Option<Prove>, Option<sync::Receiver<Vec<f32>>>)> {
     let Some(file) = std::env::var_os("ULTRON_PROVA") else { return Ok((None, None)) };
-    let passi: Vec<Passo> = serde_json::from_slice(&std::fs::read(file)?).context("prova non leggibile")?;
+    let passi: Vec<Passo> = serde_json::from_str(std::fs::read_to_string(file)?.trim_start_matches('\u{feff}')).context("prova non leggibile")?;
     let esiti = std::env::var_os("ULTRON_PROVA_ESITI").map(PathBuf::from).context("manca ULTRON_PROVA_ESITI")?;
     if !passi.iter().any(|p| p.wav.is_some()) {
         return Ok((Some(Prove { passi, voce: None, esiti }), None));
