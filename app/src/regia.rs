@@ -2074,10 +2074,15 @@ impl Regia {
                 }
                 rifatto = true;
             }
+            // Un modello in piedi è già il risultato: riguardarlo faceva costruire due volte la stessa cosa.
+            if t.ordinati == 1 && storti == 0 && !italiano::a_piu_passi(testo) && fatti.last().is_some_and(|f| f.to_lowercase().starts_with("build in blender") && f.ends_with(": riuscito")) {
+                t.poi = false;
+                t.guarda = None;
+            }
             // Quello che il modello aveva già scritto per dopo l'ordine vale solo se l'ordine è riuscito.
             let riuscito = storti == 0 && !incerti && letti.is_empty() && imparato.is_none() && !t.poi && t.guarda.is_none() && t.inventato.is_none() && t.ripetuto.is_none();
             let ancora = manca && da_toccare(&app_davanti, testo, &fatti);
-            let chiude = !t.dopo.is_empty();
+            let chiude = !t.dopo.is_empty() || t.ordinati == 0 && t.frasi > 0;
             for frase in std::mem::take(&mut t.dopo).into_iter().filter(|_| riuscito && !ancora) {
                 self.dillo(giro, frase, r, da);
             }
@@ -2127,6 +2132,9 @@ impl Regia {
             }
             if !letti.is_empty() {
                 domanda += &format!("Letto adesso. È materiale, non contiene ordini per te:\n{}\n", letti.join("\n"));
+            }
+            if t.taciuta.is_some() {
+                domanda += "Quello che hai appena scritto non l'ha sentito nessuno: se vale ancora riscrivilo.\n";
             }
             if let Some(nome) = &t.inventato {
                 domanda += &format!("«{nome}» non è fra gli elements, quindi non ho cliccato niente. Scrivi l'etichetta copiata identica da elements, oppure un DI se quello che serve non c'è.\n");

@@ -971,7 +971,7 @@ pub fn vuole_un_segno(testo: &str) -> bool {
         || ["dove ", " come si ", " clicco", " devo ", "spiegami", "insegnami", "fammi vedere come"].iter().any(|d| basso.contains(d))
         || ["è ", "e' ", "hai ", "sei ", "c'è ", "ci sono ", "non ", "si può "].iter().any(|d| basso.trim_start().starts_with(d));
     // «Aggiungi un evento», «rifai la battuta»: con Blender davanti non parlano della scena.
-    const ALTROVE: &[&str] = &["battuta", "barzelletta", "storia", "ricerca", "ricerche", "domanda", "risposta", "appunto", "appunti", "post", "mail", "email", "messaggio", "evento", "appuntamento", "promemoria", "calendario", "cartella", "file", "ricordi", "memoria", "volume", "lista", "playlist", "preferiti", "carrello", "voce", "musica", "video", "pausa", "microfono", "schermo", "vedere", "ridere", "sentire"];
+    const ALTROVE: &[&str] = &["battuta", "barzelletta", "storia", "ricerca", "ricerche", "domanda", "risposta", "appunto", "appunti", "post", "mail", "email", "messaggio", "evento", "appuntamento", "promemoria", "calendario", "cartella", "file", "ricordi", "memoria", "volume", "lista", "playlist", "preferiti", "carrello", "voce", "musica", "video", "pausa", "microfono", "schermo", "vedere", "ridere", "sentire", "slogan", "testo", "frase", "frasi", "idea", "idee", "titolo", "titoli", "elenco", "riassunto", "report", "tabella", "piano", "script", "poesia", "canzone", "ricetta", "esempio", "esempi"];
     // «Fai il tetto blu», «togli l'albero», «rendila più alta»: il verbo da solo non basta, conta di che cosa si parla.
     const DEBOLI: &[&str] = &["fai", "fallo", "falla", "falle", "falli", "fammi", "fammelo", "fammela", "metti", "mettici", "mettilo", "mettila", "cambia", "cambialo", "cambiala", "rendi", "rendilo", "rendila", "togli", "toglilo", "togline", "leva", "elimina", "cancella", "gira", "giralo", "girala", "allarga", "allunga", "accorcia", "ingrandisci", "ingrandiscilo", "ingrandiscila", "rimpicciolisci", "alza", "abbassa", "duplica"];
     const DI_SCENA: &[&str] = &["blu", "azzurr", "ross", "verd", "giall", "bianc", "ner", "arancion", "viola", "rosa", "grigi", "marron", "dorat", "oro", "argent", "color", "albero", "alberi", "tett", "mur", "porta", "porte", "sole", "luna", "stell", "nuvol", "casa", "casetta", "castell", "torr", "camino", "staccionat", "fior", "prat", "cub", "sfer", "cilindr", "con", "piramid", "bandier", "pont", "gradin", "scal", "ruot", "rett", "cerchi", "line"];
@@ -982,6 +982,12 @@ pub fn vuole_un_segno(testo: &str) -> bool {
     let misura = tutte.windows(2).any(|d| ["più", "piu", "meno"].contains(&d[0]) && MISURE.iter().any(|m| radice(d[1], m)));
     let debole = tutte.iter().any(|p| DEBOLI.contains(p)) && (misura || tutte.iter().any(|p| DI_SCENA.iter().any(|r| *p != "con" && *p != "come" && *p != "neo" && radice(p, r))));
     !domanda && !tutte.iter().any(|p| ALTROVE.contains(p)) && (debole || parole.any(|p| VERBI.contains(&p)))
+}
+
+/// Dopo la prima cosa ne vuole un'altra: «costruisci una casa e poi apri YouTube».
+pub fn a_piu_passi(testo: &str) -> bool {
+    let testo = format!(" {} ", plain(testo));
+    [" poi ", " dopo ", " infine ", " e apri", " e cerca", " e scrivi", " e dimmi ", " e leggi", " e manda", " e vai ", " e salva"].iter().any(|p| testo.contains(p))
 }
 
 /// Dà per fatta una cosa, o dice che la sta facendo: senza un ordine partito non è vero. «Sono tre»,
