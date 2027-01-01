@@ -1415,6 +1415,14 @@ pub fn si_scherza(detto: &str) -> bool {
     ["barzelletta", "barzellette", "una battuta", "una freddura", "fammi ridere", "facci ridere", "fai ridere", "una risata", "qualcosa di divertente", "fai il simpatico", "prendimi in giro"].iter().any(|v| testo.contains(&format!(" {v} ")))
 }
 
+/// Una domanda a cui si risponde a voce senza toccare niente: non ferma quello che si sta costruendo.
+pub fn si_risponde_accanto(detto: &str) -> bool {
+    let testo = format!(" {} ", plain(detto));
+    let chiede = chiede_l_ora(detto) || si_scherza(detto) || [" che giorno e ", " quanti ne abbiamo ", " a che punto sei ", " come va ", " come stai ", " chi sei "].iter().any(|p| testo.contains(p));
+    chiede && !vuole_un_segno(detto) && testo.split_whitespace().count() <= 14
+        && ![" apri ", " cerca ", " scrivi ", " vai ", " metti ", " manda ", " chiudi ", " poi ", " ferma ", " basta "].iter().any(|v| testo.contains(v))
+}
+
 /// Non è il momento di scherzare: qualcosa non va, o si parla di cose serie.
 pub fn e_serio(detto: &str) -> bool {
     let testo = format!(" {} ", plain(detto));
@@ -1647,6 +1655,12 @@ mod tests {
             assert!(!si_ritrae(no), "{no}");
         }
         assert!(si_scherza("Raccontami una barzelletta") && !si_scherza("Apri il sito delle battute di caccia"));
+        for accanto in ["Che ore sono adesso a Tokyo?", "Fammi ridere.", "Che giorno è oggi?", "A che punto sei?"] {
+            assert!(si_risponde_accanto(accanto), "{accanto}");
+        }
+        for altro in ["Dimmi che ore sono e poi apri YouTube", "Fai il tetto blu", "Aggiungi un albero", "Apri il sito con l'orario dei treni", "Fermati", "Cerca un volo per Tokyo"] {
+            assert!(!si_risponde_accanto(altro), "{altro}");
+        }
         assert!(e_serio("Non funziona, riprova") && !e_serio("Disegnami una casa"));
         // La storia non passa dai comandi di tutti i giorni.
         for t in ["Ti ricordi la casa di ieri?", "Che cosa abbiamo fatto ieri?", "Che ti ho chiesto l'altro giorno?"] {

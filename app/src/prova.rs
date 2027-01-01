@@ -30,6 +30,8 @@ struct Passo {
     risposta: Option<String>,
     /// Una registrazione che entra nel microfono mentre Ultron parla, come l'eco delle casse.
     intanto: Option<PathBuf>,
+    /// Una seconda richiesta fatta mentre la prima è ancora in corso, dopo questi millisecondi.
+    accanto: Option<(u64, String)>,
     pausa: Option<u64>,
     /// Preme «\\» due volte e controlla che il microfono cambi.
     tocco: bool,
@@ -159,7 +161,14 @@ impl Prove {
                 }
                 anyhow::Ok(())
             };
-            let attesa = tokio::time::timeout(Duration::from_secs(50), resoconti.recv());
+            let attesa = async {
+                let Some((dopo, altra)) = &passo.accanto else { return tokio::time::timeout(Duration::from_secs(50), resoconti.recv()).await };
+                tokio::time::sleep(Duration::from_millis(*dopo)).await;
+                regia.richiesta(altra);
+                let primo = tokio::time::timeout(Duration::from_secs(50), resoconti.recv()).await.ok().flatten();
+                let _ = writeln!(esiti, "{}", json!({"arrivato_prima": primo}));
+                tokio::time::timeout(Duration::from_secs(50), resoconti.recv()).await
+            };
             let (r, a, b) = tokio::join!(attesa, intanto, risponde);
             a.and(b)?;
             let r = r.ok().flatten();
