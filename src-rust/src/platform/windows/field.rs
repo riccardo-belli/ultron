@@ -13,7 +13,9 @@ unsafe fn focused(eyes: &see::Eyes, process: u32) -> Option<see::Seen> {
 fn value(process: u32) -> Option<String> {
     unsafe {
         let eyes = see::Eyes::open().ok()?;
-        focused(&eyes, process)?.value(60_000)
+        // It has to go before COM does, and a value at the end of a block goes after everything else.
+        let field = focused(&eyes, process)?;
+        field.value(60_000)
     }
 }
 fn blank(c: char) -> bool {

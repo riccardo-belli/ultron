@@ -208,7 +208,21 @@ pub(super) fn is_private(w: &WindowInfo) -> bool {
             // The button with the face, next to the address.
             let button = eyes.api.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ButtonControlTypeId.0))?;
             let page = eyes.api.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ToolBarControlTypeId.0))?;
-            let Ok(bar) = root.FindFirst(TreeScope_Descendants, &page) else { return Ok(false) };
+            let mut bar = None;
+            for wait in [0, 60, 120, 200] {
+                thread::sleep(Duration::from_millis(wait));
+                bar = root.FindFirst(TreeScope_Descendants, &page).ok();
+                if bar.is_some() {
+                    break;
+                }
+            }
+            let Some(bar) = bar else {
+                // A site installed as an app has a page and no tools. With neither, the window is still being
+                // built and has nothing to say yet: it is asked again the next time.
+                let site = eyes.api.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_DocumentControlTypeId.0))?;
+                root.FindFirst(TreeScope_Descendants, &site).context("The window is not ready")?;
+                return Ok(false);
+            };
             let found = bar.FindAllBuildCache(TreeScope_Descendants, &button, &eyes.cache()?)?;
             for i in 0..found.Length()?.min(40) {
                 let b = Seen::of(found.GetElement(i)?);
@@ -472,29 +486,50 @@ unsafe fn draw_pointer(on: HDC, from: Rect, scale: f64) {
         }
     }
 }
-/// The pixels of one window, when nothing else is drawn over it.
+/// The pixels of one window. What lies over it is painted over, because it belongs to somebody else, and
+/// a window that hides too much of it leaves nothing to look at.
 pub(super) unsafe fn picture(win: &WindowInfo) -> Result<(Vec<u8>, i32, i32)> {
+    let process = apps::raw_pid(hwnd(win));
+    let mut above = Vec::new();
     for w in apps::every() {
         if w == hwnd(win) {
             break;
         }
-        // Our own windows never show in a capture.
-        let mut process = 0;
-        GetWindowThreadProcessId(w, Some(&mut process));
-        if process == GetCurrentProcessId() || GetWindow(w, GW_OWNER) == Ok(hwnd(win)) {
+        // Our own windows never show in a capture, and a menu belongs to the window it opens from.
+        let whose = apps::raw_pid(w);
+        if whose == GetCurrentProcessId() || GetWindow(w, GW_OWNER) == Ok(hwnd(win)) || (whose == process && !apps::belongs_to_an_app(w)) {
             continue;
         }
-        if let Some(other) = apps::frame_rect(w) {
-            ensure!(
-                !covers(rect(other), win.bounds, IsWindowVisible(w).as_bool() && !IsIconic(w).as_bool(), apps::cloaked(w), click_through(w)),
-                "Move covering windows away before screen capture"
-            );
+        if let Some(other) = apps::frame_rect(w).map(rect) {
+            if covers(other, win.bounds, IsWindowVisible(w).as_bool() && !IsIconic(w).as_bool(), apps::cloaked(w), click_through(w)) {
+                above.push(other);
+            }
         }
     }
     let (_, screen, _) = screen_of(win.bounds).context("Display unavailable")?;
     let (left, top, w, h) = capture_crop(win.bounds, screen).context("Keep the target window on one display")?;
     let part = Rect { x: screen.x + left as f64, y: screen.y + top as f64, w: w as f64, h: h as f64 };
-    Ok((copy(part, w, h, false)?, w, h))
+    let mut pixels = copy(part, w, h, false)?;
+    let mut covered = vec![false; w as usize * h as usize];
+    for other in above {
+        mark(&mut covered, (w, h), part, 1., other, true);
+    }
+    ensure!(covered.iter().filter(|c| **c).count() * 5 <= covered.len() * 2, "Move covering windows away before screen capture");
+    paint(&mut pixels, &covered);
+    Ok((pixels, w, h))
+}
+/// Every display, with the windows on it when they are wanted.
+pub(super) fn displays(list_windows: bool) -> Vec<Display> {
+    let windows = if list_windows { apps::all_windows() } else { Vec::new() };
+    let shown = unsafe { monitors() }.into_iter().filter_map(|m| unsafe { monitor(m) }.map(|(place, _)| (m.0 as usize as u32, place)));
+    // The corner of the main display is where Windows starts to count.
+    shown.enumerate().map(|(n, (id, place))| Display {
+        id,
+        name: format!("Display {}", n + 1),
+        primary: place.x == 0. && place.y == 0.,
+        widget: false,
+        windows: windows.iter().filter(|w| screen_of(w.bounds).is_some_and(|(on, ..)| on == id)).cloned().collect(),
+    }).collect()
 }
 /// A picture of a display, or of the part of it around `part`, as base64 JPEG. Private windows are
 /// left out, whether they are in front or not.
@@ -509,7 +544,11 @@ pub fn snapshot(display: u32, part: Option<Rect>, side: f64, windows: &[WindowIn
         let scale = (side / part.w.max(part.h)).min(1.);
         let (w, h) = ((part.w * scale).round().max(1.) as i32, (part.h * scale).round().max(1.) as i32);
         let mut pixels = copy(part, w, h, pointer).ok()?;
-        hide(&mut pixels, (w, h), part, scale, windows);
+        // The list begins with the window in use, even when another one is kept on top of it.
+        let order = apps::every();
+        let mut windows = windows.to_vec();
+        windows.sort_by_key(|win| order.iter().position(|w| *w == hwnd(win)));
+        hide(&mut pixels, (w, h), part, scale, &windows);
         jpeg(&pixels, w, h, side.max(1.) as u32, 62).ok()
     }
 }
@@ -522,13 +561,20 @@ fn hide(pixels: &mut [u8], (w, h): (i32, i32), part: Rect, scale: f64, windows: 
     let mut covered = vec![false; w as usize * h as usize];
     // From the one at the bottom, so that what lies above shows again.
     for (win, private) in windows.iter().zip(private).rev() {
-        let Some(r) = overlap(win.bounds, part) else { continue };
-        let along = |from: f64, to: f64, most: i32| ((from * scale).floor().max(0.) as usize, ((to * scale).ceil() as usize).min(most as usize));
-        let ((x1, x2), (y1, y2)) = (along(r.x - part.x, r.x + r.w - part.x, w), along(r.y - part.y, r.y + r.h - part.y, h));
-        for y in y1..y2 {
-            covered[y * w as usize + x1..y * w as usize + x2].fill(private);
-        }
+        mark(&mut covered, (w, h), part, scale, win.bounds, private);
     }
+    paint(pixels, &covered);
+}
+/// Says of every pixel of a picture that lies in `place` whether it has to go.
+fn mark(covered: &mut [bool], (w, h): (i32, i32), part: Rect, scale: f64, place: Rect, goes: bool) {
+    let Some(r) = overlap(place, part) else { return };
+    let along = |from: f64, to: f64, most: i32| ((from * scale).floor().max(0.) as usize, ((to * scale).ceil() as usize).min(most as usize));
+    let ((x1, x2), (y1, y2)) = (along(r.x - part.x, r.x + r.w - part.x, w), along(r.y - part.y, r.y + r.h - part.y, h));
+    for y in y1..y2 {
+        covered[y * w as usize + x1..y * w as usize + x2].fill(goes);
+    }
+}
+fn paint(pixels: &mut [u8], covered: &[bool]) {
     for (at, _) in covered.iter().enumerate().filter(|(_, c)| **c) {
         pixels[at * 4..at * 4 + 3].fill(0x60);
     }

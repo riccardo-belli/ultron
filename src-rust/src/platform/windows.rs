@@ -396,8 +396,14 @@ fn mouse(flags: MOUSE_EVENT_FLAGS, x: f64, y: f64, data: i32) -> INPUT {
 fn move_to(x: f64, y: f64) -> Result<()> {
     send(&[mouse(MOUSEEVENTF_MOVE, x, y, 0)])
 }
+/// The button that clicks, pressed and let go. Who uses the mouse with the left hand swaps the two, and
+/// Windows does it after the event is sent.
+fn main_button() -> (MOUSE_EVENT_FLAGS, MOUSE_EVENT_FLAGS) {
+    if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 { (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP) } else { (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP) }
+}
 fn button(down: bool, x: f64, y: f64) -> Result<()> {
-    send(&[mouse(MOUSEEVENTF_MOVE | if down { MOUSEEVENTF_LEFTDOWN } else { MOUSEEVENTF_LEFTUP }, x, y, 0)])
+    let (press, release) = main_button();
+    send(&[mouse(MOUSEEVENTF_MOVE | if down { press } else { release }, x, y, 0)])
 }
 /// An app that has just been opened shows its window a moment before it is the active one.
 fn settle(w: &WindowInfo) {
@@ -512,14 +518,21 @@ pub fn press(w: &WindowInfo, keys: &[Press], live: &dyn Fn() -> bool) -> Result<
         match press {
             Press::Key { code, flags } => chord(&modifiers(*flags), virtual_key(*code).context("Unknown key")?)?,
             Press::Text(text) => {
+                // The keyboard of the app in front, which can speak another language than ours.
+                let layout = unsafe { GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), None)) };
+                // Only a thread that has read no key yet sees Caps Lock as it is now.
+                let capitals = thread::spawn(|| unsafe { GetKeyState(VK_CAPITAL.0 as i32) } & 1 == 1).join().unwrap_or(false);
                 for c in text.chars() {
                     // A letter of the keyboard is pressed as one: apps that follow the keys on their own do
                     // not see the others.
                     let mut unit = [0u16; 2];
                     let units = c.encode_utf16(&mut unit);
-                    let on_keyboard = if units.len() == 1 { unsafe { VkKeyScanW(units[0]) } } else { -1 };
-                    let (code, state) = (on_keyboard as u16 & 0xff, on_keyboard as u16 >> 8);
-                    if on_keyboard != -1 && state <= 1 {
+                    let on_keyboard = if units.len() == 1 { unsafe { VkKeyScanExW(units[0], layout) } } else { -1 };
+                    let (code, mut state) = (on_keyboard as u16 & 0xff, on_keyboard as u16 >> 8);
+                    if capitals && state <= 1 && c.is_ascii_alphabetic() {
+                        state ^= 1;
+                    }
+                    if on_keyboard != -1 && state <= 1 && (c.is_ascii() || !capitals) {
                         chord(if state == 1 { &[VK_SHIFT] } else { &[] }, VIRTUAL_KEY(code))?;
                     } else {
                         for unit in units {
@@ -702,6 +715,9 @@ impl DesktopDriver for Native {
         }
         self.read_window_once(pixels)
     }
+    fn displays(&self, list_windows: bool) -> Result<Vec<Display>> {
+        Ok(see::displays(list_windows))
+    }
     fn focus(&self, w: &WindowInfo) -> Result<()> {
         ensure!(same_window(&unsafe { foreground()? }, w), "Window changed");
         ensure!(unsafe { apps::bring(hwnd(w)) }, "Return to the selected window");
@@ -846,11 +862,8 @@ impl DesktopDriver for Native {
         };
         let click = || -> Result<()> {
             check()?;
-            send(&[
-                mouse(MOUSEEVENTF_MOVE, x, y, 0),
-                mouse(MOUSEEVENTF_LEFTDOWN, x, y, 0),
-                mouse(MOUSEEVENTF_LEFTUP, x, y, 0),
-            ])
+            let (press, release) = main_button();
+            send(&[mouse(MOUSEEVENTF_MOVE, x, y, 0), mouse(press, x, y, 0), mouse(release, x, y, 0)])
         };
         match &action.gesture {
             Gesture::Click => click()?,

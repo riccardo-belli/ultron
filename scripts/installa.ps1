@@ -6,6 +6,7 @@ $voce = "$env:LOCALAPPDATA\Ultron\voce"
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
 $chiede = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected
 $manca = $false
+$chiuso = $null
 
 function Bene($testo) { Write-Host "[ok]    $testo" }
 function Manca($testo, $come) {
@@ -30,8 +31,16 @@ function TrovaClaude {
     "$env:APPDATA\npm", "$env:ProgramFiles\nodejs", "$env:ProgramFiles\WinGet\Links", "$env:LOCALAPPDATA\Programs\nodejs", "$env:LOCALAPPDATA\Volta\bin",
     "$env:LOCALAPPDATA\pnpm", $env:NVM_SYMLINK, "$env:USERPROFILE\.bun\bin", "$env:USERPROFILE\scoop\shims")
   $cartelle = $cartelle | Where-Object { $_ } | ForEach-Object { $_.Trim('"').TrimEnd('\') } | Where-Object { $_ -and $_ -notlike '*\WindowsApps' }
-  foreach ($fine in 'exe', 'cmd') {
-    foreach ($cartella in $cartelle) { if ([IO.File]::Exists("$cartella\claude.$fine")) { return "$cartella\claude.$fine" } }
+  foreach ($cartella in $cartelle) { if ([IO.File]::Exists("$cartella\claude.exe")) { return "$cartella\claude.exe" } }
+  foreach ($cartella in $cartelle) {
+    $comando = "$cartella\claude.cmd"
+    if (-not [IO.File]::Exists($comando)) { continue }
+    # Il comando di npm dice quale programma fa partire, e Ultron parte da quello.
+    foreach ($trovato in [regex]::Matches([IO.File]::ReadAllText($comando), '"%(?:~dp0|dp0%)\\?([^"]+\.(?:exe|js|cjs|mjs))"')) {
+      $dentro = $trovato.Groups[1].Value
+      if ($dentro -notmatch '^node\.exe$' -and [IO.File]::Exists("$cartella\$dentro")) { return $comando }
+    }
+    $script:chiuso = $comando
   }
 }
 
@@ -88,6 +97,7 @@ if ($claude) {
   Fuori { & $claude auth status *> $null }
   if ($LASTEXITCODE -eq 0) { Bene "Claude Code, con l'accesso fatto" } else { Manca "Claude Code c'è ma non hai fatto l'accesso" 'Si fa con: claude auth login' }
 }
+elseif ($chiuso) { Manca "Claude Code c'è, ma passa da $chiuso e da lì Ultron non può usarlo" 'Installalo come dice https://code.claude.com/docs/en/quickstart: può stare accanto a quello che hai. Poi: claude auth login' }
 else { Manca 'Manca Claude Code' 'Si installa da https://code.claude.com/docs/en/quickstart, poi: claude auth login' }
 
 $curl = "$sistema\curl.exe"

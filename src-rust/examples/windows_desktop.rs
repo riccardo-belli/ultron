@@ -220,6 +220,49 @@ mod live {
             Native.window_action("center", None)?;
             Ok(format!("{left:?} {full:?}"))
         });
+        t.run("covered", |t| {
+            let over = "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.TopMost = $true; $f.StartPosition = 'Manual'; $f.SetBounds(200, 220, 300, 200); $f.BackColor = 'Red'; $f.Text = 'Sopra a tutto'; $t = New-Object Windows.Forms.Timer; $t.Interval = 9000; $t.Add_Tick({ $f.Close() }); $t.Start(); [void]$f.ShowDialog()";
+            let mut form = std::process::Command::new("powershell.exe").args(["-NoProfile", "-Command", over]).spawn()?;
+            let there = wait(15., || platform::all_windows().into_iter().find(|w| w.title == "Sopra a tutto")).context("the window on top did not come")?;
+            let pad = platform::all_windows().into_iter().find(|w| w.app == "Notepad").context("no Notepad")?;
+            platform::raise_window(&pad);
+            Native.window_action("maximize", None)?;
+            thread::sleep(Duration::from_millis(600));
+            let f = Native.observe(true)?;
+            ensure!(f.window.app == "Notepad" && !f.jpeg.is_empty(), "{} was read", f.window.app);
+            let seen = |jpeg: &str, place: Rect| -> Result<[u8; 3]> {
+                let picture = image::load_from_memory(&base64::engine::general_purpose::STANDARD.decode(jpeg)?)?.to_rgb8();
+                let (x, y) = there.bounds.center();
+                let at = |v: f64, from: f64, size: f64, pixels: u32| ((v - from) / size * pixels as f64) as u32;
+                Ok(picture.get_pixel(at(x, place.x, place.w, picture.width()), at(y + 30., place.y, place.h, picture.height())).0)
+            };
+            let hidden = seen(&f.jpeg, f.window.bounds)?;
+            ensure!(hidden.iter().all(|c| c.abs_diff(0x60) < 14), "the window on top shows: {hidden:?}");
+            let screens = Native.displays(true)?;
+            let main = screens.iter().find(|s| s.primary).context("no main display")?;
+            ensure!(screens.iter().filter(|s| s.primary).count() == 1 && main.windows.iter().any(|w| w.app == "Notepad"), "{screens:?}");
+            let whole = platform::snapshot(main.id, None, 1500., &platform::all_windows(), false).context("no picture of the display")?;
+            let wide = platform::at(1., 1.).map_or(0, |p| p.display) == main.id;
+            let _ = form.kill();
+            ensure!(wide && whole.len() > 20_000, "the display is {} bytes", whole.len());
+            Ok(format!("hidden {hidden:?}, {} displays", screens.len()))
+        });
+        t.run("capitals", |t| {
+            use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP};
+            let caps = || unsafe {
+                keybd_event(0x14, 0x3a, KEYBD_EVENT_FLAGS(0), 0);
+                keybd_event(0x14, 0x3a, KEYEVENTF_KEYUP, 0);
+                thread::sleep(Duration::from_millis(150));
+            };
+            let w = window("Notepad")?;
+            t.key(&w, "select_all")?;
+            caps();
+            let wrote = platform::press(&w, &[Press::Text("Casa Bella, 2 tè".into())], &|| true);
+            caps();
+            wrote?;
+            ensure!(platform::focused_holds(w.pid, "Casa Bella, 2 tè"), "Caps Lock changed the words");
+            Ok(String::new())
+        });
         t.run("paint", |t| {
             let keep = |name: &str, f: &Frame| std::fs::write(t.folder.join(name), base64::engine::general_purpose::STANDARD.decode(&f.jpeg).unwrap_or_default());
             Native.open_app("Paint")?;
@@ -288,7 +331,9 @@ mod live {
                 t.asked.lock().unwrap().clear();
                 thread::sleep(Duration::from_millis(600));
                 t.key(&w, "back")?;
-                let f = wait(8., || t.read().ok().filter(|f| target(f, "Come nasce un vulcano").is_ok())).context("no way back")?;
+                ensure!(wait(8., || Native.launch_info_auto().ok().filter(|i| !i.document.contains("/cerca"))).is_some(), "no way back");
+                thread::sleep(Duration::from_millis(600));
+                let f = wait(8., || t.read().ok().filter(|f| target(f, "Come nasce un vulcano").is_ok())).context("the first page cannot be read")?;
                 let link = target(&f, "Come nasce un vulcano")?;
                 let under = platform::at(link.rect.center().0, link.rect.center().1).context("nothing under the pointer")?;
                 ensure!(under.label.contains("vulcano"), "under the pointer: {under:?}");
@@ -298,6 +343,17 @@ mod live {
                 Ok(format!("{} targets in {} ms: {all:?}", f.targets.len(), f.clocks.ax_scan))
             });
         }
+        t.run("left", |t| {
+            use windows::Win32::UI::Input::KeyboardAndMouse::SwapMouseButton;
+            let w = t.page("Microsoft Edge", "/")?;
+            let f = wait(8., || t.read().ok().filter(|f| target(f, "Premi qui").is_ok())).context("the page cannot be read")?;
+            let _ = unsafe { SwapMouseButton(true) };
+            let clicked = t.act(&w, target(&f, "Premi qui")?, Gesture::Click);
+            let _ = unsafe { SwapMouseButton(false) };
+            clicked?;
+            ensure!(wait(3., || platform::all_windows().first().filter(|w| w.title.starts_with("Premuto")).map(|_| ())).is_some(), "the swapped button did not click");
+            Ok(String::new())
+        });
         t.run("private", |t| {
             let chrome = ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"].into_iter().find(|p| std::path::Path::new(p).exists()).context("no Chrome")?;
             std::process::Command::new(chrome).args(["--incognito", "--no-first-run", &format!("{}/segreto", t.site)]).spawn()?;

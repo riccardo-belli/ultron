@@ -69,7 +69,7 @@ pub(super) unsafe fn title(w: HWND) -> String {
     let n = GetWindowTextW(w, &mut buf);
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
-unsafe fn raw_pid(w: HWND) -> u32 {
+pub(super) unsafe fn raw_pid(w: HWND) -> u32 {
     let mut p = 0;
     GetWindowThreadProcessId(w, Some(&mut p));
     p
@@ -171,7 +171,7 @@ unsafe fn cloak(w: HWND) -> u32 {
     if read.is_ok() { state } else { 0 }
 }
 /// A window a person would call one: not the taskbar, not a menu, not ours.
-unsafe fn belongs_to_an_app(w: HWND) -> bool {
+pub(super) unsafe fn belongs_to_an_app(w: HWND) -> bool {
     if !IsWindowVisible(w).as_bool() || raw_pid(w) == GetCurrentProcessId() {
         return false;
     }

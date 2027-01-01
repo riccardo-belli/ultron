@@ -31,7 +31,7 @@ pub const SCELTA_DEL_MICROFONO: &str = "Impostazioni, Sistema, Audio";
 
 /// Estensioni che eseguono qualcosa appena le si apre.
 pub const ESEGUONO: &[&str] = &[
-    "exe", "msi", "msix", "msixbundle", "appx", "appxbundle", "appinstaller", "bat", "cmd", "com", "scr", "pif", "cpl", "msc", "ps1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "reg", "inf", "lnk", "url", "jar", "py", "pyw", "rb", "pl", "sh",
+    "exe", "msi", "msp", "mst", "msix", "msixbundle", "appx", "appxbundle", "appinstaller", "bat", "cmd", "com", "scr", "pif", "cpl", "msc", "ps1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "reg", "inf", "lnk", "url", "application", "appref-ms", "gadget", "chm", "hlp", "sct", "wsc", "xll", "xlam", "wll", "diagcab", "settingcontent-ms", "library-ms", "search-ms", "theme", "rdp", "psm1", "jar", "py", "pyw", "rb", "pl", "sh",
 ];
 
 pub const DEI_PROGRAMMI: (&str, &[&str]) = ("AppData", &["Roaming", "LocalLow", "Local/BraveSoftware", "Local/Google", "Local/Microsoft", "Local/Mozilla", "Local/Packages", "Local/Temp", "Local/Ultron"]);
@@ -124,9 +124,13 @@ fn esegui(cosa: &std::ffi::OsStr) -> bool {
     unsafe { ShellExecuteExW(&mut dati) }.is_ok()
 }
 
+/// Con un'installazione Windows torna solo dopo il sì dell'utente alla sua domanda: qui non lo si aspetta.
 pub async fn apri(cosa: &Path) -> Result<bool> {
     let cosa = cosa.to_owned();
-    Ok(tokio::task::spawn_blocking(move || esegui(cosa.as_os_str())).await?)
+    match tokio::time::timeout(std::time::Duration::from_millis(1500), tokio::task::spawn_blocking(move || esegui(cosa.as_os_str()))).await {
+        Ok(esito) => Ok(esito?),
+        Err(_) => Ok(true),
+    }
 }
 
 /// Il valore scritto nel registro di sistema, se è un testo.

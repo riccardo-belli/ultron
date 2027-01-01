@@ -64,7 +64,7 @@ Apri il Terminale: parte dalla tua cartella utente. Scarica Ultron:
 git clone https://github.com/riccardo-belli/ultron.git
 ```
 
-Senza Git: su GitHub Code, Download ZIP, poi estrai tutto nella tua cartella utente. Tienilo fuori da OneDrive, che proverebbe a caricare anche i file della compilazione.
+Senza Git: su GitHub Code, Download ZIP. Estrai tutto nella tua cartella utente, fuori da OneDrive, che proverebbe a caricare anche i file della compilazione. Al primo doppio clic può comparire «Windows ha protetto il PC», perché i file arrivano da internet e non hanno una firma. Se ti fidi di questa repo: Ulteriori informazioni, poi Esegui comunque. Per non vederlo più, prima di estrarre lo ZIP apri le sue Proprietà e spunta Annulla blocco.
 
 Poi:
 

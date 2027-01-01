@@ -2052,6 +2052,8 @@ impl Regia {
                 } else if let Some(tutto) = self.motore.panorama(None).await {
                     immagini.push(tutto);
                     domanda += &format!("Nell'immagine c'è tutto lo schermo. Finestre aperte, da quella davanti: {}\n", self.motore.finestre_scritte().await);
+                } else {
+                    domanda += "Lo schermo intero adesso non si lascia fotografare: dillo con un DI, oppure guarda solo la finestra davanti con GUARDA: sì.\n";
                 }
             } else if !solo_letto && !(imparato.is_some() && !sullo_schermo) {
                 match self.motore.guarda().await {
