@@ -44,7 +44,7 @@ pub async fn prova(rete: &reqwest::Client, chiave: &str) -> std::result::Result<
 }
 
 fn perche(motivo: &str) -> &'static str {
-    if motivo.contains("no credit") { "credito" } else if motivo.contains("API key") { "chiave" } else { "no" }
+    if motivo.contains("no credit") { "credito" } else if motivo.contains("API key") { "chiave" } else if motivo.contains("rate limited") { "piena" } else { "no" }
 }
 
 /// Accende Decision 2 quando risponde e lo spegne quando `caduta` dice che ha smesso.
@@ -80,8 +80,18 @@ pub async fn sorveglia<F: Future<Output = Result<()>>>(prova: impl Fn() -> F, ac
     }
 }
 
+/// L'utente ha scelto Claude anche se la chiave di Google c'è.
+pub fn sceglie_claude() -> bool {
+    std::env::var("ULTRON_RIFLESSI").is_ok_and(|v| v.trim().eq_ignore_ascii_case("claude"))
+}
+
 /// Da chiamare una volta sola. Senza chiave non parte niente.
 pub fn tieni_acceso(rt: &Arc<Runtime>, caduta: Arc<Notify>, compiti: &tokio::runtime::Handle) {
+    if sceglie_claude() {
+        tracing::info!("Decision 2 spento: in .env c'è ULTRON_RIFLESSI=claude");
+        e_adesso("scelta");
+        return;
+    }
     if !rt.keys.read().is_ok_and(|k| k.present("google")) {
         tracing::info!("Decision 2 spento: in .env manca GEMINI_API_KEY");
         e_adesso("chiave");

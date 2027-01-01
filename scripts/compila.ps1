@@ -15,6 +15,7 @@ if (-not (Get-Command rustup.exe -CommandType Application -ErrorAction SilentlyC
 $app = "$radice\target\release\ultron.exe"
 if (Get-Process -Name ultron -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $app }) {
   Write-Host 'Ultron è aperto. Apri il centro di controllo, premi Esci e riprova.'
+  Write-Host 'Se è aperta la finestra «Prepara Ultron», chiudila.'
   Write-Host 'Se hai aperto da poco la pagina della voce, si spegne da sola dopo mezz''ora. Puoi chiuderla da Gestione attività: si chiama ultron.exe.'
   exit 1
 }

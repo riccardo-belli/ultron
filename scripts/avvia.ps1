@@ -37,7 +37,7 @@ if (Acceso) {
 $env:HF_HUB_DISABLE_TELEMETRY = '1'
 $env:DO_NOT_TRACK = '1'
 # Le impostazioni stanno in .env e vincono su quelle che c'erano già. «Avvia per il video» fissa le sue.
-$nomi = 'FISH_AUDIO_API_KEY', 'GEMINI_API_KEY', 'ULTRON_NOTE', 'ULTRON_POSTA', 'ULTRON_CALENDARIO', 'ULTRON_SENZA_POSTA', 'ULTRON_CHIEDE'
+$nomi = 'FISH_AUDIO_API_KEY', 'GEMINI_API_KEY', 'ULTRON_NOTE', 'ULTRON_POSTA', 'ULTRON_CALENDARIO', 'ULTRON_SENZA_POSTA', 'ULTRON_CHIEDE', 'ULTRON_RIFLESSI'
 $delVideo = 'ULTRON_NOTE', 'ULTRON_SENZA_POSTA'
 if ([IO.File]::Exists("$radice\.env")) {
   foreach ($riga in [IO.File]::ReadAllLines("$radice\.env")) {

@@ -67,6 +67,8 @@ pub struct Teste {
 pub struct Regia {
     pub motore: Motore,
     pub voce: Voce,
+    /// Mentre si cambia voce.
+    cambio: tokio::sync::Mutex<()>,
     ultron: Cervello,
     /// Cerca nelle note, in una sessione che non vede lo schermo. Manca quando la cartella non c'è.
     note: Option<Cervello>,
@@ -629,6 +631,7 @@ impl Regia {
             rifiutato: AtomicBool::new(false),
             chiede: std::env::var("ULTRON_CHIEDE").is_ok_and(|v| vuol_dire_si(&v)),
             fermo: Mutex::default(),
+            cambio: tokio::sync::Mutex::default(),
             richieste: Mutex::default(),
             visti: Mutex::default(),
             scelta: Mutex::default(),
@@ -671,7 +674,7 @@ impl Regia {
     }
 
     pub fn foto(&self) -> Value {
-        json!({"tipo": "tutto", "stato": *self.stato.lock(), "ascolto": self.voce.ascolto.is_listening(), "manca": self.motore.manca(), "chiave": self.voce.ha_la_chiave(), "dove": sistema::PERMESSI, "tacca": crate::finestre::tacca()})
+        json!({"tipo": "tutto", "stato": *self.stato.lock(), "ascolto": self.voce.ascolto.is_listening(), "manca": self.motore.manca(), "chiave": self.voce.ha_la_chiave(), "dove": sistema::PERMESSI, "tacca": crate::finestre::tacca(), "aspetto": voci::aspetto(&self.voce.in_uso().0)})
     }
 
     /// Toglie tutto quello che si è fatto insieme, anche dalla conversazione in corso e dai registri.
@@ -962,7 +965,7 @@ impl Regia {
             let da = Instant::now();
             let mut r = Resoconto { richiesta: testo.clone(), ..Resoconto::default() };
             if let Some((quale, None)) = Self::altra_voce(&testo) {
-                let frase = regia.cambia_voce(&quale).await;
+                let frase = regia.cambia_voce(giro, &quale).await;
                 regia.dillo(giro, frase, &mut r, da);
                 r.totale_ms = da.elapsed().as_millis() as u64;
                 regia.racconto(r);
@@ -1019,7 +1022,13 @@ impl Regia {
     }
 
     /// La voce cambia subito, senza riavvio, e resta anche alla prossima accensione. Torna la frase da dire.
-    async fn cambia_voce(&self, quale: &italiano::QualeVoce) -> String {
+    /// Vuota quando intanto l'utente ha chiesto altro.
+    async fn cambia_voce(&self, giro: u64, quale: &italiano::QualeVoce) -> String {
+        // Un cambio alla volta: il secondo parte da quello che ha lasciato il primo.
+        let _uno = self.cambio.lock().await;
+        if !self.vale(giro) {
+            return String::new();
+        }
         let dati = crate::dati();
         let (adesso, modello) = self.voce.in_uso();
         let (nuova, frase) = match voci::scegli(quale, &adesso, voci::di_prima(&dati).as_deref(), &voci::disponibili(&dati)) {
@@ -1029,10 +1038,15 @@ impl Regia {
         if nuova == adesso {
             return frase;
         }
-        if let Err(e) = self.voce.cambia(&nuova, &frase).await {
-            tracing::warn!("La voce non si cambia: {e:#}");
-            return "Quella voce adesso non parte, quindi resto così.".into();
+        match self.voce.cambia(&nuova, &frase, || self.vale(giro)).await {
+            Ok(true) => {}
+            Ok(false) => return String::new(),
+            Err(e) => {
+                tracing::warn!("La voce non si cambia: {e:#}");
+                return "Quella voce adesso non parte, quindi resto così.".into();
+            }
         }
+        self.mostra(json!({"tipo": "aspetto", "aspetto": voci::aspetto(&nuova)}));
         if let Err(e) = voci::segna(&dati, &adesso, &nuova, &modello) {
             tracing::warn!("La voce scelta non si salva: {e}");
         }
@@ -1252,11 +1266,11 @@ impl Regia {
         if let Some(quale) = dopo("change voice to") {
             let quale = match quale.to_lowercase().as_str() {
                 "mine" => italiano::QualeVoce::Mia,
-                "default" => italiano::QualeVoce::Tua,
+                "default" => italiano::QualeVoce::Partenza,
                 "previous" => italiano::QualeVoce::Prima,
                 _ => italiano::QualeVoce::Nome(voci::disponibili(&crate::dati()).into_iter().map(|(n, _)| n).find(|n| n.eq_ignore_ascii_case(&quale)).unwrap_or(quale)),
             };
-            return Some(Ok(Esito { verificato: true, frase: Some(self.cambia_voce(&quale).await), ..Esito::default() }));
+            return Some(Ok(Esito { verificato: true, frase: Some(self.cambia_voce(giro, &quale).await).filter(|f| !f.is_empty()), ..Esito::default() }));
         }
         if let Some(argomento) = basso.strip_prefix("open work").filter(|r| r.is_empty() || r.starts_with(' ')) {
             return Some(match self.ricerca_finita(argomento).or_else(|| self.ricerca_finita("")) {
@@ -1768,7 +1782,7 @@ impl Regia {
             return self.semplice(giro, Azione::Ordine(format!("open work {argomento}").trim_end().into()), da, r).await;
         }
         if let Some((quale, resto)) = Self::altra_voce(testo) {
-            let frase = self.cambia_voce(&quale).await;
+            let frase = self.cambia_voce(giro, &quale).await;
             self.dillo(giro, frase, r, da);
             return match resto {
                 Some(resto) if self.vale(giro) => self.poi(giro, &resto, da, r).await,

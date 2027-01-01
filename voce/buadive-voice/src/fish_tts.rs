@@ -133,7 +133,7 @@ impl<'a> SpeechRequest<'a> {
     fn new(cfg: &'a AppConfig, profile: VoiceProfile, text: &'a str) -> Result<Self> {
         let key = cfg
             .fish_key()
-            .ok_or_else(|| anyhow!("Manca la chiave Fish Audio. Scrivila nel file .env."))?;
+            .ok_or_else(|| anyhow!("Manca la chiave di Fish Audio. Si mette da «Prepara Ultron»."))?;
         let mut authorization =
             HeaderValue::from_str(&format!("Bearer {key}")).map_err(|_| anyhow!(INVALID_KEY))?;
         authorization.set_sensitive(true);
@@ -208,7 +208,7 @@ impl<'a> SpeechRequest<'a> {
                 self.profile.label()
             ),
             401 => INVALID_KEY.into(),
-            402 => "Credito Fish Audio assente. Ricarica il conto o scegli il modello s3-pro-free.".into(),
+            402 => "Il conto di Fish Audio è vuoto. Ricaricalo e riprova.".into(),
             429 => "Troppe richieste a Fish Audio. Riprova fra qualche secondo.".into(),
             500..=599 => format!("Fish Audio non è disponibile in questo momento ({status}). Riprova fra poco."),
             _ if message.is_empty() => format!("Fish Audio ha rifiutato la richiesta ({status})."),
@@ -217,7 +217,7 @@ impl<'a> SpeechRequest<'a> {
     }
 }
 
-const INVALID_KEY: &str = "Chiave Fish Audio non valida. Controllala nel file .env.";
+const INVALID_KEY: &str = "La chiave di Fish Audio non va. Rimettila da «Prepara Ultron».";
 const NO_ANSWER: &str = "Fish Audio non ha risposto in tempo. Riprova.";
 const FREE_QUEUE: &str = "Il modello gratuito di Fish Audio è in coda e non ha risposto. Riprova o scegli s3-pro.";
 const NOTHING_TO_READ: &str = "Il testo non contiene parole da leggere.";
@@ -1168,8 +1168,8 @@ mod tests {
     async fn rejections_become_clear_italian_errors_without_the_key() {
         const LEAK: &str = "Bad value test-key-0123456789";
         let cases = [
-            (Reply::Error(401, "Invalid Token"), "Chiave Fish Audio non valida"),
-            (Reply::Error(402, "Payment Required"), "Credito Fish Audio assente"),
+            (Reply::Error(401, "Invalid Token"), "La chiave di Fish Audio non va"),
+            (Reply::Error(402, "Payment Required"), "Il conto di Fish Audio è vuoto"),
             (Reply::Error(429, "Too Many Requests"), "Troppe richieste a Fish Audio"),
             (Reply::Error(400, "Text contains no speakable content"), "non contiene parole da leggere"),
             (Reply::Error(400, "Reference not found"), "non trova la voce Ultron"),

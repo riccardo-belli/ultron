@@ -55,8 +55,8 @@ Se preferisci farlo a mano vai a [Mac](#a-mano-su-mac) o [Windows](#a-mano-su-wi
 
 | Passo | Che cosa fai |
 |---|---|
-| Voce | incolli la chiave di Fish Audio. Ultron la prova dicendo una parola, la salva in `.env` solo se funziona e ti saluta |
-| Timbro | ascolti le voci e ne scegli una |
+| Voce | incolli la chiave di Fish Audio. Ultron la prova dicendo una parola, la salva in `.env` solo se Fish Audio la riconosce e ti saluta |
+| Timbro | ascolti le voci e ne scegli una. Ogni voce dà a Ultron una forma diversa |
 | Riflessi | lasci fare a Claude oppure aggiungi la chiave di Gemini, che accende Decision 2 |
 | Permessi | su Mac dai al **Terminale** Microfono, Registrazione schermo, Accessibilità e Monitoraggio input. Le spunte si accendono mentre li dai. Su Windows serve solo il microfono |
 | Accensione | decidi se deve chiedere prima dei passi delicati e lo accendi |
@@ -142,6 +142,7 @@ Stanno nel file `.env`. Dopo una modifica si esce da Ultron e si riaccende.
 |---|---|
 | `FISH_AUDIO_API_KEY` | la voce. Questa e la prossima si mettono da `Prepara Ultron` |
 | `GEMINI_API_KEY` | accende Decision 2, se sul conto di Google c'è credito |
+| `ULTRON_RIFLESSI=claude` | sceglie Claude dove cliccare anche se c'è la chiave di Google, a cui così non va niente |
 | `ULTRON_CHIEDE=1` | chiede «sì o no» prima di comprare, mandare, pubblicare, eliminare, installare o dare un permesso |
 | `ULTRON_NOTE` | la cartella dei tuoi appunti in Markdown, per esempio un vault di Obsidian. Senza, le note sono spente |
 | `ULTRON_POSTA` | `gmail` (di partenza) oppure `zoho` |
@@ -150,7 +151,7 @@ Stanno nel file `.env`. Dopo una modifica si esce da Ultron e si riaccende.
 
 Da qui in poi i file da aprire con un doppio clic finiscono in `.command` su Mac e in `.cmd` su Windows.
 
-Per cambiare voce: doppio clic su `Scegli la voce`. Si ascoltano e si scelgono con un pulsante, oppure si incolla il link di qualsiasi voce di Fish Audio. Il primo ascolto di ogni voce usa un po' del tuo credito, quelli dopo no.
+Per cambiare voce: doppio clic su `Scegli la voce`. Si ascoltano e si scelgono con un pulsante, oppure si incolla il link di qualsiasi voce di Fish Audio. Il primo ascolto di ogni voce usa un po' del tuo credito, quelli dopo no. Nella finestra della prima accensione le prove si preparano tutte insieme: sono sei frasi, circa due centesimi di dollaro.
 
 Dalla stessa pagina Ultron può parlare con la tua voce. Servono una registrazione pulita da 10 a 30 secondi senza musica e le parole esatte che si sentono. Usa la tua voce oppure quella di chi ti ha dato il permesso. Poi passi da una all'altra parlando: «usa la mia voce», «torna alla tua voce».
 

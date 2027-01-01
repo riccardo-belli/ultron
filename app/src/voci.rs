@@ -110,11 +110,19 @@ pub fn segna(dati: &Path, adesso: &str, voce: &str, modello: &str) -> std::io::R
     std::fs::write(dati.join("voce-scelta"), format!("{voce} {modello}\n"))
 }
 
+/// La forma che Ultron prende con una voce: ognuna ha la sua, e le registrazioni ne hanno una per tutte.
+pub fn aspetto(voce: &str) -> &'static str {
+    if registrata(voce) { "registrata" } else { VOCI.iter().find(|v| v.3 == voce).map_or("enzo", |v| v.2) }
+}
+
 /// La voce chiesta a parole e la frase con cui presentarsi, oppure quello che manca per accontentarlo.
 pub fn scegli(quale: &QualeVoce, adesso: &str, prima: Option<&str>, tutte: &[(String, String)]) -> Result<(String, String), String> {
     let mie: Vec<&(String, String)> = tutte.iter().filter(|(_, v)| registrata(v)).collect();
     let prima = prima.filter(|p| *p != adesso && (!registrata(p) || mie.iter().any(|(_, v)| v == p)));
     let nome = |voce: &str| tutte.iter().find(|(_, v)| v == voce).map(|(n, _)| n.as_str());
+    if let QualeVoce::Senza(n) = quale && nome(adesso) != Some(n) {
+        return Ok((adesso.to_owned(), "Non la sto usando.".into()));
+    }
     let scelta = match quale {
         QualeVoce::Nome(n) => tutte.iter().rev().find(|(suo, _)| suo == n).map(|(_, v)| v.as_str()).ok_or("Quella voce non ce l'ho.")?,
         QualeVoce::Mia => match mie.as_slice() {
@@ -128,7 +136,8 @@ pub fn scegli(quale: &QualeVoce, adesso: &str, prima: Option<&str>, tutte: &[(St
         },
         QualeVoce::Tua if !registrata(adesso) => adesso,
         QualeVoce::Tua => prima.filter(|p| !registrata(p)).unwrap_or(voce::VOCE),
-        QualeVoce::Prima => match prima {
+        QualeVoce::Partenza => voce::VOCE,
+        QualeVoce::Prima | QualeVoce::Senza(_) => match prima {
             Some(p) => p,
             None if registrata(adesso) => voce::VOCE,
             None if mie.len() == 1 => mie[0].1.as_str(),
@@ -174,6 +183,9 @@ fn nel_file_scrivi(env: &Path, nome: &str, valore: &str) -> std::io::Result<()> 
     }
     let testo = righe.join(a_capo) + a_capo;
     if c_era.is_ok() {
+        // Da adesso c'è dentro una chiave: lo legge solo chi lo possiede.
+        #[cfg(unix)]
+        std::fs::set_permissions(env, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
         return std::fs::write(env, testo);
     }
     let mut file = sistema::privato(std::fs::OpenOptions::new().write(true).create_new(true)).open(env)?;
@@ -187,6 +199,8 @@ enum Provata {
     Sbagliata,
     /// È giusta ma non ha il permesso di parlare.
     Stretta,
+    /// Troppe richieste in poco tempo: della chiave non si sa ancora niente.
+    Piena,
     Muto,
 }
 
@@ -224,6 +238,7 @@ impl Banco {
             Ok(401) => Provata::Sbagliata,
             Ok(402) => Provata::SenzaCredito,
             Ok(403) => Provata::Stretta,
+            Ok(429) => Provata::Piena,
             _ => Provata::Muto,
         }
     }
@@ -322,10 +337,10 @@ async fn nostra(State(b): Aperto, richiesta: Request, avanti: Next) -> Response 
 }
 
 async fn elenco(State(b): Aperto) -> Json<Value> {
-    let di_fish = VOCI.iter().enumerate().map(|(n, (nome, tipo, ..))| json!({"nome": nome, "tipo": tipo, "scelta": n.to_string()}));
+    let di_fish = VOCI.iter().enumerate().map(|(n, (nome, tipo, ..))| json!({"nome": nome, "tipo": tipo, "scelta": n.to_string(), "aspetto": VOCI[n].2}));
     let cartella = b.cartella();
     let mie = tokio::task::spawn_blocking(move || sample_voices(&cartella)).await.unwrap_or_default();
-    let mie = mie.into_iter().map(|v| json!({"nome": v.name, "tipo": v.problem.clone().unwrap_or_else(|| "Dalla tua registrazione".into()), "scelta": v.choice, "rotta": v.problem.is_some()}));
+    let mie = mie.into_iter().map(|v| json!({"nome": v.name, "tipo": v.problem.clone().unwrap_or_else(|| "Dalla tua registrazione".into()), "scelta": v.choice, "aspetto": "registrata", "rotta": v.problem.is_some()}));
     Json(json!({"voci": di_fish.chain(mie).collect::<Vec<_>>(), "adesso": b.quale().await}))
 }
 
@@ -378,7 +393,7 @@ async fn scegli_e_salva(b: Arc<Banco>, scritto: Bytes, riavvia: bool) -> Respons
                 (voce, italiana)
             }
             Ok(None) => return errore(StatusCode::BAD_REQUEST, NON_C_E),
-            Err(_) => return errore(StatusCode::BAD_GATEWAY, "Fish Audio non risponde. Controlla la connessione e la chiave nel file .env."),
+            Err(_) => return errore(StatusCode::BAD_GATEWAY, "Fish Audio non risponde. Controlla la connessione e riprova."),
         }
     };
     let Ok(_uno) = b.riavvio.try_lock() else { return errore(StatusCode::CONFLICT, "Ultron si sta già riavviando.") };
@@ -394,7 +409,7 @@ async fn scegli_e_salva(b: Arc<Banco>, scritto: Bytes, riavvia: bool) -> Respons
 async fn chiavi(State(b): Aperto) -> Json<Value> {
     let env = std::fs::read_to_string(&b.env).unwrap_or_default();
     let acceso = tokio::task::spawn_blocking(sistema::acceso).await.unwrap_or(false);
-    Json(json!({"fish": nel_file(&env, "FISH_AUDIO_API_KEY").is_some(), "google": nel_file(&env, "GEMINI_API_KEY").is_some(), "chiede": nel_file(&env, "ULTRON_CHIEDE").is_some_and(|v| crate::regia::vuol_dire_si(&v)), "acceso": acceso, "mac": cfg!(target_os = "macos")}))
+    Json(json!({"fish": nel_file(&env, "FISH_AUDIO_API_KEY").is_some(), "google": nel_file(&env, "GEMINI_API_KEY").is_some(), "claude": nel_file(&env, "ULTRON_RIFLESSI").is_some_and(|v| v.eq_ignore_ascii_case("claude")), "aspetto": aspetto(&b.in_uso().0), "chiede": nel_file(&env, "ULTRON_CHIEDE").is_some_and(|v| crate::regia::vuol_dire_si(&v)), "acceso": acceso, "mac": cfg!(target_os = "macos")}))
 }
 
 /// Prova una chiave con il servizio che l'ha creata e la salva solo se la riconosce.
@@ -415,6 +430,7 @@ async fn chiave(State(b): Aperto, Via(quale): Via<String>, scritta: Bytes) -> Re
             Ok(()) => Provata::Bene,
             Err("credito") => Provata::SenzaCredito,
             Err("chiave") => Provata::Sbagliata,
+            Err("piena") => Provata::Piena,
             Err(_) => Provata::Muto,
         }
     };
@@ -423,6 +439,7 @@ async fn chiave(State(b): Aperto, Via(quale): Via<String>, scritta: Bytes) -> Re
         Provata::SenzaCredito => false,
         Provata::Sbagliata => return errore(StatusCode::BAD_REQUEST, format!("{chi} non riconosce questa chiave. Copiala di nuovo, per intero.")),
         Provata::Stretta => return errore(StatusCode::BAD_REQUEST, format!("{chi} riconosce la chiave, ma non le lascia leggere un testo. Creane una con tutti i permessi.")),
+        Provata::Piena => return errore(StatusCode::TOO_MANY_REQUESTS, format!("{chi} ha troppe richieste in questo momento. Riprova fra un minuto.")),
         Provata::Muto => return errore(StatusCode::BAD_GATEWAY, format!("{chi} non risponde, quindi non l'ho salvata. Controlla la connessione e riprova.")),
     };
     if let Err(e) = nel_file_scrivi(&b.env, nome, &chiave) {
@@ -430,6 +447,8 @@ async fn chiave(State(b): Aperto, Via(quale): Via<String>, scritta: Bytes) -> Re
     }
     if quale == "fish" {
         *b.chiave.write() = chiave;
+    } else if let Err(e) = riflessi_nel_file(&b.env, false) {
+        return errore(StatusCode::INTERNAL_SERVER_ERROR, e);
     }
     Json(json!({"credito": credito})).into_response()
 }
@@ -454,6 +473,24 @@ async fn chiedi_permesso(Via(quale): Via<String>) -> Response {
     match tokio::task::spawn_blocking(move || Native.permissions_page(&quale)).await {
         Ok(Ok(())) => Json(json!({})).into_response(),
         _ => errore(StatusCode::BAD_REQUEST, "Quella schermata non si apre."),
+    }
+}
+
+/// Chi sceglie dove cliccare. La chiave di Google resta nel file: così si può tornare indietro.
+fn riflessi_nel_file(env: &Path, claude: bool) -> std::io::Result<()> {
+    let adesso = std::fs::read_to_string(env).unwrap_or_default();
+    let (di_claude, google) = (nel_file(&adesso, "ULTRON_RIFLESSI").is_some_and(|v| v.eq_ignore_ascii_case("claude")), nel_file(&adesso, "GEMINI_API_KEY").is_some() || std::env::var_os("GEMINI_API_KEY").is_some());
+    // Senza una chiave di Google sceglie già Claude.
+    if di_claude == claude || claude && !google {
+        return Ok(());
+    }
+    nel_file_scrivi(env, "ULTRON_RIFLESSI", if claude { "claude" } else { "" })
+}
+
+async fn riflessi(State(b): Aperto, scelta: String) -> Response {
+    match riflessi_nel_file(&b.env, scelta == "claude") {
+        Ok(()) => Json(json!({})).into_response(),
+        Err(e) => errore(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }
 
@@ -495,7 +532,9 @@ async fn accendi(State(b): Aperto) -> Response {
     }
     let Ok(_uno) = b.riavvio.try_lock() else { return errore(StatusCode::CONFLICT, "Ultron si sta già accendendo.") };
     let (dati, riaccendi) = (b.dati.clone(), b.riaccendi);
-    Json(json!({"acceso": tokio::task::spawn_blocking(move || riaccendi(&dati)).await.unwrap_or(false)})).into_response()
+    // Su un computer lento può metterci più di un minuto: se è partito non è un errore.
+    let (acceso, parte) = tokio::task::spawn_blocking(move || { let acceso = riaccendi(&dati); (acceso, !acceso && sistema::acceso()) }).await.unwrap_or_default();
+    Json(json!({"acceso": acceso, "parte": parte})).into_response()
 }
 
 #[derive(Deserialize)]
@@ -528,6 +567,8 @@ fn strade(banco: Arc<Banco>) -> Router {
         .route("/tieni", post(tieni))
         .route("/saluto", get(saluto))
         .route("/chiede", post(chiede))
+        .route("/riflessi", post(riflessi))
+        .route("/forme.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], include_str!("../ui/forme.js")) }))
         .route("/chiudi", post(chiudi))
         .route("/voci", get(elenco))
         .route("/audio/{modello}/{scelta}", get(ascolta))
@@ -642,6 +683,8 @@ mod tests {
         for (quale, adesso, prima, tutte, scelta) in [
             (QualeVoce::Mia, enzo, None, &una, Some("campione:Anna")), (QualeVoce::Mia, enzo, None, &nostre, None), (QualeVoce::Mia, enzo, None, &due, None), (QualeVoce::Mia, enzo, Some("campione:Prova"), &due, Some("campione:Prova")),
             (QualeVoce::Tua, "campione:Anna", None, &una, Some(enzo)), (QualeVoce::Tua, "campione:Anna", Some(stefano), &una, Some(stefano)), (QualeVoce::Tua, stefano, Some(enzo), &una, Some(stefano)),
+            (QualeVoce::Partenza, stefano, None, &una, Some(enzo)), (QualeVoce::Partenza, "campione:Anna", Some(stefano), &una, Some(enzo)),
+            (QualeVoce::Senza("Stefano".into()), stefano, Some(enzo), &una, Some(enzo)), (QualeVoce::Senza("Stefano".into()), enzo, Some(stefano), &una, Some(enzo)),
             (QualeVoce::Prima, enzo, Some("campione:Anna"), &una, Some("campione:Anna")), (QualeVoce::Prima, "campione:Anna", None, &una, Some(enzo)), (QualeVoce::Prima, enzo, None, &una, Some("campione:Anna")), (QualeVoce::Prima, enzo, None, &nostre, None),
             // Una registrazione tolta nel frattempo non si può più usare.
             (QualeVoce::Prima, enzo, Some("campione:Tolta"), &una, Some("campione:Anna")),
@@ -716,11 +759,26 @@ mod tests {
         assert_eq!(*banco.chiave.read(), "chiave-buona-123456");
         let letto = rete.get(format!("{qui}/chiavi")).send().await.unwrap().text().await.unwrap();
         assert!(letto.contains("\"fish\":true") && letto.contains("\"google\":false") && !letto.contains("chiave-buona"), "{letto}");
-        assert_eq!(manda("/accendi", "").await.unwrap().json::<Value>().await.unwrap(), json!({"acceso": true}));
+        assert_eq!(manda("/accendi", "").await.unwrap().json::<Value>().await.unwrap(), json!({"acceso": true, "parte": false}));
         for (scelta, riga) in [("no", false), ("si", true), ("si", true), ("no", false)] {
             assert_eq!(manda("/chiede", scelta).await.unwrap().status().as_u16(), 200);
             assert_eq!(std::fs::read_to_string(dati.join(".env")).unwrap().contains("ULTRON_CHIEDE=1"), riga, "{scelta}");
         }
+        // Claude si sceglie anche con la chiave di Google già scritta, e la chiave resta.
+        let righe = || std::fs::read_to_string(dati.join(".env")).unwrap();
+        assert_eq!(manda("/riflessi", "claude").await.unwrap().status().as_u16(), 200);
+        nel_file_scrivi(&dati.join(".env"), "GEMINI_API_KEY", "chiave-di-google-1").unwrap();
+        for (scelta, di_claude) in [("claude", true), ("claude", true), ("google", false), ("claude", true)] {
+            assert_eq!(manda("/riflessi", scelta).await.unwrap().status().as_u16(), 200);
+            assert_eq!((righe().contains("ULTRON_RIFLESSI=claude"), righe().contains("GEMINI_API_KEY=chiave-di-google-1")), (di_claude, true), "{scelta}");
+        }
+        let forme = rete.get(format!("{qui}/forme.js")).send().await.unwrap();
+        assert!(forme.headers()["content-type"].to_str().unwrap().starts_with("text/javascript"));
+        let forme = forme.text().await.unwrap();
+        for v in VOCI.iter().map(|v| v.2).chain(["registrata"]) {
+            assert!(forme.contains(&format!("  {v}(")), "{v} non ha una forma");
+        }
+        assert_eq!((aspetto(VOCI[3].3), aspetto("campione:Anna"), aspetto("di un altro")), ("darko", "registrata", "enzo"));
         // Con gli a capo di Windows e una riga doppia vale l'ultima, e si cambia quella.
         std::fs::write(dati.join(".env"), "GEMINI_API_KEY=uno\r\nA=1\r\nGEMINI_API_KEY=due\r\n").unwrap();
         nel_file_scrivi(&dati.join(".env"), "GEMINI_API_KEY", "tre").unwrap();

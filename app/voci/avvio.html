@@ -83,8 +83,10 @@ input:read-only { color: var(--secondo); }
 .scelta[aria-checked="true"] { background: var(--rialzo2); box-shadow: inset 0 0 0 1.5px var(--testo); }
 .scelta[aria-checked="true"]::after { background: var(--accento); box-shadow: none; }
 .scelta b + span { font-weight: 400; margin-top: 4px; }
-.voci { max-height: 264px; margin-right: -12px; padding: 2px 12px 2px 2px; margin-left: -2px; overflow-y: auto; }
-.voci .scelta { min-height: 72px; padding: 14px 40px 14px 16px; }
+.voci { max-height: min(316px, 100vh - 340px); margin-right: -12px; padding: 2px 12px 2px 2px; margin-left: -2px; overflow-y: auto; }
+.voci .scelta { min-height: 72px; padding: 14px 64px 14px 16px; }
+.voci .scelta::after { content: none; }
+.voci canvas { position: absolute; top: 50%; right: 12px; width: 44px; height: 44px; margin-top: -22px; }
 .voci .scelta b + span { margin-top: 2px; }
 .voci .scelta.arriva { color: var(--secondo); }
 
@@ -120,7 +122,7 @@ kbd { display: grid; place-items: center; width: 64px; height: 64px; border-radi
   <section id="qui"></section>
   <footer>
     <button type="button" id="indietro">Indietro</button>
-    <div><button type="button" id="dopo" hidden>Più tardi</button><button type="button" id="avanti">Continua</button></div>
+    <div><button type="button" id="dopo" hidden>Salta per ora</button><button type="button" id="avanti">Continua</button></div>
   </footer>
 </div>
 
@@ -145,7 +147,7 @@ kbd { display: grid; place-items: center; width: 64px; height: 64px; border-radi
 </template>
 <template id="m-timbro">
   <h1 tabindex="-1">Come devo suonare?</h1>
-  <p class="detto">Premi una voce per sentirla. Quella accesa è la mia.</p>
+  <p class="detto">Ogni voce ha la sua forma. Premine una per sentirla.</p>
   <div class="scelte voci" role="radiogroup" aria-label="Voci"></div>
   <p class="nota">La cambi quando vuoi a voce. Da «Scegli la voce» puoi darmi anche la tua.</p>
 </template>
@@ -192,6 +194,7 @@ kbd { display: grid; place-items: center; width: 64px; height: 64px; border-radi
   <p class="detto" id="dove"></p>
   <ul class="prova"><li>«Che ore sono a Tokyo?»</li><li>«Apri YouTube e cerca Fish Audio»</li><li>«Disegnami una casa»</li></ul>
 </template>
+<script src="/forme.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const PASSI = ['ciao', 'voce', 'timbro', 'riflessi', 'permessi', 'accendi'];
@@ -254,7 +257,7 @@ function bottoni() {
   $('avanti').disabled = !pronto;
   $('avanti').textContent = nome === 'ciao' ? 'Cominciamo' : nome !== 'accendi' ? 'Continua' : acceso && dati.appena ? 'Chiudi' : lavora ? 'Mi accendo' : acceso ? 'Riaccendimi' : 'Accendimi';
   $('indietro').style.visibility = passo && !lavora && !dati.appena ? 'visible' : 'hidden';
-  $('dopo').hidden = !(nome === 'permessi' && mac && dati.permessi && !tutti);
+  $('dopo').hidden = !(nome === 'permessi' && mac && !(dati.permessi && tutti));
 }
 
 function mostra(modello) {
@@ -288,33 +291,42 @@ function ciao(qui) {
 function modulo(form, fatta) {
   const quale = form.dataset.quale, campo = form.querySelector('input'), manda_la = form.querySelector('.campo button'), esito = form.querySelector('.esito');
   if (!CSS.supports('-webkit-text-security', 'disc')) campo.type = 'password';
-  const segna = (si) => { messe[quale] = si; campo.readOnly = si; campo.value = si ? 'x'.repeat(32) : ''; manda_la.textContent = si ? 'Cambia' : 'Salva'; bottoni(); };
+  // Mentre se ne scrive un'altra, quella salvata resta buona.
+  let scrive = false;
+  const segna = (si) => { scrive = !si; campo.readOnly = si; campo.value = si ? 'x'.repeat(32) : ''; manda_la.textContent = si ? 'Cambia' : 'Salva'; bottoni(); };
   const scrivi = (testo, male) => { esito.textContent = testo; esito.classList.toggle('male', !!male); };
   form.querySelector('.collega').addEventListener('click', () => manda(`/apri/${quale}`).catch((e) => scrivi(e.message, true)));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (messe[quale]) { segna(false); scrivi(''); return campo.focus(); }
+    if (!scrive) {
+      segna(false); scrivi('');
+      return campo.focus();
+    }
     const chiave = campo.value.trim();
-    if (!chiave || manda_la.disabled) return campo.focus();
+    if (manda_la.disabled) return;
+    if (!chiave) { if (messe[quale]) { segna(true); scrivi(''); } return campo.focus(); }
     manda_la.disabled = campo.readOnly = true;
     manda_la.textContent = 'Controllo';
     scrivi('');
     try {
       const { credito } = await manda(`/chiavi/${quale}`, chiave);
+      messe[quale] = true;
       segna(true);
       scrivi(credito ? 'Funziona' : quale === 'fish' ? 'La chiave è giusta ma il conto è vuoto. Ricaricalo e parlo.' : 'La chiave è giusta ma il conto è vuoto. Finché non lo ricarichi sceglie Claude.', !credito);
       fatta(credito);
     } catch (errore) {
       campo.readOnly = false;
       manda_la.textContent = 'Salva';
-      scrivi(errore.message, true);
+      scrivi(messe[quale] ? `${errore.message} Intanto tengo quella di prima.` : errore.message, true);
       dice('Questa non va.');
       campo.select();
     }
     manda_la.disabled = false;
   });
+  // A chiave salvata, Invio nel campo va avanti.
+  campo.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !scrive) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) $('avanti').click(); } });
   campo.addEventListener('paste', () => setTimeout(() => form.requestSubmit()));
-  segna(messe[quale]);
+  segna(!!messe[quale]);
   if (!messe[quale] && !form.hidden) campo.focus({ preventScroll: true });
 }
 
@@ -330,18 +342,26 @@ function voce(qui) {
 async function timbro(qui) {
   dice('Pensaci bene, poi mi senti tutto il giorno.');
   const elenco = qui.querySelector('.voci');
+  piccole.length = 0;
   try {
     const { voci, adesso } = await (await chiedi('/voci')).json();
-    const righe = voci.filter((v) => !v.rotta).map((v) => {
+    // Prima le voci registrate da chi usa il computer.
+    const sue = (v) => Number(!/^\d+$/.test(v.scelta));
+    const righe = voci.filter((v) => !v.rotta).sort((a, b) => sue(b) - sue(a)).map((v) => {
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'scelta';
       b.setAttribute('role', 'radio');
       b.setAttribute('aria-checked', String(v.scelta === adesso.scelta));
-      b.append(Object.assign(document.createElement('b'), { textContent: v.nome }), Object.assign(document.createElement('span'), { textContent: v.tipo }));
+      const tipo = Object.assign(document.createElement('span'), { textContent: v.tipo }), tela = Object.assign(document.createElement('canvas'), { width: 132, height: 132 });
+      tela.setAttribute('aria-hidden', 'true');
+      b.append(Object.assign(document.createElement('b'), { textContent: v.nome }), tipo, tela);
+      piccole.push({ b, disegna: piccola(tela, v.aspetto) });
       b.addEventListener('click', async () => {
         righe.forEach((r) => r.setAttribute('aria-checked', String(r === b)));
         b.classList.add('arriva');
-        const tipo = b.lastChild;
+        b.scrollIntoView({ block: 'nearest' });
+        zitto();
+        aspetto = v.aspetto;
         tipo.textContent = 'Arriva';
         try {
           await manda('/tieni', `s3-pro ${v.scelta}`);
@@ -356,12 +376,14 @@ async function timbro(qui) {
       return b;
     });
     elenco.replaceChildren(...righe);
+    righe.find((r) => r.getAttribute('aria-checked') === 'true')?.scrollIntoView({ block: 'nearest' });
+    // Le prove si preparano una alla volta mentre si guarda: al clic partono subito.
+    for (const v of voci) if (!v.rotta && PASSI[passo] === 'timbro') await prendi(`/audio/s3-pro/${encodeURIComponent(v.scelta)}`).catch(() => {});
   } catch (errore) { dice(errore.message); }
 }
 
 function riflessi(qui) {
   const form = qui.querySelector('form'), carte = [...qui.querySelectorAll('.scelta')];
-  if (messe.google) chi = 'google';
   const segna = () => { carte.forEach((c) => c.setAttribute('aria-checked', String(c.dataset.chi === chi))); form.hidden = chi !== 'google'; bottoni(); };
   const commenta = () => dice(chi === 'claude' ? 'Claude pensa, io clicco.' : messe.google ? 'Riflessi pronti.' : 'Così arrivo prima.');
   carte.forEach((c) => c.addEventListener('click', () => { chi = c.dataset.chi; segna(); commenta(); if (chi === 'google' && !messe.google) form.querySelector('input').focus(); }));
@@ -382,7 +404,8 @@ function permessi(qui) {
   let prima = -1;
   const leggi = async () => {
     const letti = await chiedi('/permessi').then((r) => r.json()).catch(() => null);
-    if (!letti || PASSI[passo] !== 'permessi') return;
+    if (PASSI[passo] !== 'permessi') return;
+    if (!letti) return dice('I permessi non riesco a leggerli.');
     dati.permessi = letti;
     righe.forEach((li) => {
       if (letti[li.dataset.quale] === !!li.querySelector('.dato')) return;
@@ -407,7 +430,7 @@ function accendi(qui) {
   const segna = () => leva.setAttribute('aria-checked', String(!!dati.chiede));
   const gira = async () => {
     dati.chiede = !dati.chiede; segna();
-    try { await manda('/chiede', dati.chiede ? 'si' : 'no'); dice(dati.chiede ? 'Va bene, prima chiedo.' : 'Mi piace la fiducia.'); }
+    try { await manda('/chiede', dati.chiede ? 'si' : 'no'); dice(acceso ? 'Vale da quando mi riaccendi.' : dati.chiede ? 'Va bene, prima chiedo.' : 'Mi piace la fiducia.'); }
     catch (errore) { dati.chiede = !dati.chiede; segna(); dice(errore.message); }
   };
   leva.addEventListener('click', gira);
@@ -421,7 +444,9 @@ async function accenditi() {
   dice('Un attimo, mi stiracchio.');
   esito.textContent = ''; esito.classList.remove('male');
   try {
-    acceso = (await manda('/accendi')).acceso;
+    const esce = await manda('/accendi');
+    acceso = esce.acceso;
+    if (esce.parte) throw new Error('Ci metto più del solito. Aspetta di vedermi in alto: se non compaio, prova da «Avvia Ultron».');
     if (!acceso) throw new Error('Non sono partito. Prova da «Avvia Ultron»: lì c\'è scritto il motivo.');
     dati.appena = true;
     const qui = mostra('eccomi');
@@ -434,20 +459,39 @@ async function accenditi() {
 
 $('indietro').addEventListener('click', () => vai(passo - 1));
 $('dopo').addEventListener('click', () => vai(passo + 1));
-$('avanti').addEventListener('click', () => {
+$('avanti').addEventListener('click', async () => {
+  if (PASSI[passo] === 'riflessi') {
+    try { await manda('/riflessi', chi); } catch (errore) { return dice(errore.message); }
+  }
   if (PASSI[passo] !== 'accendi') return vai(passo + 1);
   if (dati.appena) return chiudi();
   accenditi();
 });
 // La finestra si chiude da qui. Nel browser resta aperta e basta.
 function chiudi() { manda('/chiudi').catch(() => {}); }
-addEventListener('keydown', (e) => { if (e.key === 'Enter' && ['H1', 'BODY'].includes(document.activeElement.tagName) && !$('avanti').disabled) $('avanti').click(); });
+addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.repeat && ['H1', 'BODY'].includes(document.activeElement.tagName) && !$('avanti').disabled) $('avanti').click(); });
 
 // ---- L'iride: quasi chiusa all'inizio, si apre a ogni passo, segue la voce e si accende con Ultron.
 const calmo = matchMedia('(prefers-reduced-motion: reduce)');
 const tela = $('iride'), ctx = tela.getContext('2d'), RAGGI = 72;
+const dipingi = FORME.pittore(), piccole = [];
+// La forma di una voce nel suo riquadro: ferma e grigia, viva e rossa quando è quella scelta.
+function piccola(tela, sua) {
+  const ctx = tela.getContext('2d'), n = 40, da = new Float32Array(n).fill(9), a = new Float32Array(n), forza = new Float32Array(n).fill(.95), dipinge = FORME.pittore();
+  let com_era = '';
+  return (dt, t, scelta) => {
+    const adesso = scelta ? 'viva' : 'ferma';
+    if (!scelta && com_era === adesso) return;
+    com_era = adesso;
+    for (let i = 0; i < n; i++) { const g = i / n * Math.PI * 2; a[i] = 18 + (scelta ? liscio * 4 : 0) + 2.6 * Math.sin(g * 5 + (scelta ? t * 2 : 0)); }
+    ctx.setTransform(tela.width / 56, 0, 0, tela.height / 56, tela.width / 2, tela.height / 2);
+    ctx.clearRect(-28, -28, 56, 56);
+    ctx.strokeStyle = ctx.fillStyle = scelta ? '#ef4444' : '#8a8d96';
+    dipinge(sua, { ctx, n, da, a, forza, giro: -Math.PI / 2, spesso: 1.7 }, dt, scelta && !calmo.matches ? .6 : 0);
+  };
+}
 const dentro = new Float32Array(RAGGI).fill(6), fuori = new Float32Array(RAGGI).fill(7), forza = new Float32Array(RAGGI).fill(.2);
-let prima = performance.now(), liscio = 0, rosso = 0, giro = 0;
+let aspetto = 'enzo', prima = performance.now(), liscio = 0, rosso = 0, giro = 0;
 function meta(i, t) {
   const a = i / RAGGI * Math.PI * 2;
   if (liscio > .02) return [9 - liscio, 13 + liscio * 10 * (.55 + .45 * Math.sin(a * 5 + t * 6)), .55 + liscio * .45];
@@ -465,21 +509,16 @@ function disegna(ora) {
   const misto = (da, a) => Math.round(da + (a - da) * rosso);
   ctx.setTransform(tela.width / 56, 0, 0, tela.height / 56, tela.width / 2, tela.height / 2);
   ctx.clearRect(-28, -28, 56, 56);
-  ctx.lineWidth = .62;
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = `rgb(${misto(195, 239)} ${misto(198, 68)} ${misto(205, 68)})`;
+  ctx.strokeStyle = ctx.fillStyle = `rgb(${misto(195, 239)} ${misto(198, 68)} ${misto(205, 68)})`;
   for (let i = 0; i < RAGGI; i++) {
     const [d, f, o] = meta(i, t);
     dentro[i] += (d - dentro[i]) * passetto;
     fuori[i] += (f - fuori[i]) * passetto;
     forza[i] += (o - forza[i]) * passetto;
-    const a = i / RAGGI * Math.PI * 2 + giro - Math.PI / 2, x = Math.cos(a), y = Math.sin(a);
-    ctx.globalAlpha = forza[i];
-    ctx.beginPath();
-    ctx.moveTo(x * dentro[i], y * dentro[i]);
-    ctx.lineTo(x * fuori[i], y * fuori[i]);
-    ctx.stroke();
   }
+  const corsa = calmo.matches ? 0 : lavora ? 2.4 : .25 + liscio * 2.5;
+  dipingi(aspetto, { ctx, n: RAGGI, da: dentro, a: fuori, forza, giro: giro - Math.PI / 2, spesso: .62 }, dt, corsa);
+  if (PASSI[passo] === 'timbro') piccole.forEach((p) => p.disegna(dt, t, p.b.getAttribute('aria-checked') === 'true'));
   requestAnimationFrame(disegna);
 }
 requestAnimationFrame(disegna);
@@ -487,6 +526,8 @@ requestAnimationFrame(disegna);
 chiedi('/chiavi').then((r) => r.json()).then((c) => {
   ({ mac, acceso } = c);
   dati.chiede = c.chiede;
+  aspetto = c.aspetto || aspetto;
+  chi = c.google && !c.claude ? 'google' : 'claude';
   Object.assign(messe, { fish: c.fish, google: c.google });
   vai(0);
 }).catch((errore) => { vai(0); dice(errore.message); });

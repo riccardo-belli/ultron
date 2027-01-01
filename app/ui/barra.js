@@ -140,7 +140,7 @@ async function riempi() {
   tassello('t-voce', !c.muta, c.muta ? 'Muta, scrive e basta' : c.voce || 'Accesa');
   const { posta, calendario } = c.collegati;
   tassello('t-posta', posta || calendario, posta && calendario ? 'Collegate, sola lettura' : posta ? 'Solo le mail' : calendario ? 'Solo l’agenda' : c.mancata ? 'Non si collega' : c.posta ? 'Si collega' : 'Non collegate');
-  tassello('t-decisione', c.decisione === 'acceso', { acceso: 'Acceso', credito: 'Manca il credito', chiave: 'Manca la chiave', prova: 'Controllo' }[c.decisione] ?? 'Non risponde');
+  tassello('t-decisione', c.decisione === 'acceso', { acceso: 'Acceso', credito: 'Manca il credito', chiave: 'Manca la chiave', prova: 'Controllo', scelta: 'Spento, sceglie Claude' }[c.decisione] ?? 'Non risponde');
   $('elenchi').replaceChildren();
   const di = (testo) => { centro(false); invoke('invia', { testo }); };
   const togli = (nome) => invoke('dimentica', { nome }).then(riempi);
@@ -167,6 +167,7 @@ async function riempi() {
 const arrivi = {
   tutto(v) {
     if (v.tacca) arrivi.tacca(v);
+    arrivi.aspetto(v);
     microfono(v.ascolto); cambia(v.stato);
     if (v.chiave === false) scritta('Manca la chiave di Fish Audio', 'detto');
     if (v.manca?.length) { scritta(`Manca il permesso: ${v.manca.join(' e ')}`, 'detto'); nota(v.dove); }
@@ -177,6 +178,7 @@ const arrivi = {
     radice.style.setProperty('--alta', `${tacca.alta}px`);
     forma();
   },
+  aspetto(v) { aspetto = v.aspetto || aspetto; },
   stato: (v) => cambia(v.valore),
   ascolto: (v) => microfono(v.acceso),
   livello(v) { livello = Math.min(1, Math.sqrt(v.valore) * 3.2); },
@@ -239,30 +241,26 @@ function meta(i, n, t) {
   }
 }
 
-let giro = 0, liscio = 0, prima = performance.now();
+// La forma dell'iride segue la voce.
+let aspetto = 'enzo', giro = 0, liscio = 0, prima = performance.now();
 function iride(tela, raggi) {
   const ctx = tela.getContext('2d'), lato = tela.width, scala = lato / 56;
   const dentro = new Float32Array(raggi).fill(12), fuori = new Float32Array(raggi).fill(17), forza = new Float32Array(raggi).fill(.5);
+  const dipingi = FORME.pittore();
   return (dt, t, colore) => {
     const passo = Math.min(1, dt * 12);
     ctx.setTransform(scala, 0, 0, scala, lato / 2, lato / 2);
     ctx.clearRect(-28, -28, 56, 56);
-    ctx.lineWidth = raggi > 24 ? 1.7 : 3;
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = colore;
+    ctx.strokeStyle = ctx.fillStyle = colore;
     for (let i = 0; i < raggi; i++) {
       const [d, f, o] = meta(i, raggi, t);
       dentro[i] += (d - dentro[i]) * passo;
       fuori[i] += (f - fuori[i]) * passo;
       forza[i] += (o - forza[i]) * passo;
-      const a = i / raggi * Math.PI * 2 + giro - Math.PI / 2, x = Math.cos(a), y = Math.sin(a);
-      ctx.globalAlpha = forza[i];
-      ctx.beginPath();
-      ctx.moveTo(x * dentro[i], y * dentro[i]);
-      ctx.lineTo(x * fuori[i], y * fuori[i]);
-      ctx.stroke();
     }
-    return Math.abs(fuori[0] - 17) < .05;
+    const fermo = calmo.matches || ['riposo', 'avvio', 'chiede'].includes(stato);
+    const uguale = dipingi(aspetto, { ctx, n: raggi, da: dentro, a: fuori, forza, giro: giro - Math.PI / 2, spesso: raggi > 24 ? 1.7 : 3 }, dt, fermo ? 0 : stato === 'parla' ? 2 : 1);
+    return uguale && Math.abs(fuori[0] - 17) < .05;
   };
 }
 const grande = iride($('iride'), 40), piccola = iride($('iride-piccola'), 16);

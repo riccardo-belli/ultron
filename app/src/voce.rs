@@ -302,15 +302,18 @@ impl Voce {
     }
 
     /// Da adesso si parla con un'altra voce. Prima le si fa leggere `frase`, la prossima che si dirà: se Fish
-    /// Audio la rifiuta resta quella di prima.
-    pub async fn cambia(&self, voce: &str, frase: &str) -> Result<()> {
+    /// Audio la rifiuta, o se intanto `ancora` dice di no, resta quella di prima.
+    pub async fn cambia(&self, voce: &str, frase: &str, ancora: impl Fn() -> bool) -> Result<bool> {
         let nuova = Arc::new(AppConfig { fish_voice_ultron: voce.to_owned(), ..(*self.cfg()).clone() });
         for pezzo in buadive_voice::pieces(frase) {
             self.speaker.prepare(&nuova, VoiceProfile::Ultron, &[&crate::numeri::a_voce(pezzo)], None).await?;
         }
+        if !ancora() {
+            return Ok(false);
+        }
         *self.cfg.write() = nuova;
         self.fisse.write().clear();
-        Ok(())
+        Ok(true)
     }
 
     /// Scarica una volta sola le frasi di tutti i giorni, così partono senza aspettare la rete.

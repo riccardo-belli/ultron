@@ -262,7 +262,7 @@ fn main() {
         std::env::set_var("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1");
         let _ = voce::CHIAVE.set(std::env::var("FISH_AUDIO_API_KEY").unwrap_or_default());
         std::env::remove_var("FISH_AUDIO_API_KEY");
-        let _ = decisione::CHIAVE.set(std::env::var("GEMINI_API_KEY").unwrap_or_default());
+        let _ = decisione::CHIAVE.set(std::env::var("GEMINI_API_KEY").ok().filter(|_| !decisione::sceglie_claude()).unwrap_or_default());
         std::env::remove_var("GEMINI_API_KEY");
     }
     tracing_subscriber::fmt().with_ansi(false).with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn,ultron=info".into())).init();

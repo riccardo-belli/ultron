@@ -9,7 +9,7 @@ if [[ ! -x $app ]]; then
 fi
 export HF_HUB_DISABLE_TELEMETRY=1 DO_NOT_TRACK=1
 # Le impostazioni stanno in .env e vincono su quelle ereditate dal Terminale. «Avvia per il video» fissa le sue.
-for nome in FISH_AUDIO_API_KEY GEMINI_API_KEY ULTRON_NOTE ULTRON_POSTA ULTRON_CALENDARIO ULTRON_SENZA_POSTA ULTRON_CHIEDE; do
+for nome in FISH_AUDIO_API_KEY GEMINI_API_KEY ULTRON_NOTE ULTRON_POSTA ULTRON_CALENDARIO ULTRON_SENZA_POSTA ULTRON_CHIEDE ULTRON_RIFLESSI; do
   [[ $ULTRON_AVVIO == *video* && $nome == (ULTRON_NOTE|ULTRON_SENZA_POSTA|ULTRON_CALENDARIO) ]] && continue
   # Spazi in coda e virgolette intorno non fanno parte del valore.
   valore="$(sed -n "s/^$nome=//p" .env 2>/dev/null | tail -1 | tr -d '\r' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/^"(.*)"$/\1/; s/^'\''(.*)'\''$/\1/')"
