@@ -424,7 +424,7 @@ impl Motore {
                 return scaricati.into_iter().max_by_key(|(_, quando)| *quando).map(|(f, _)| f);
             }
             // Un disco appena aperto viene prima dell'immagine da cui arriva.
-            let montati: Vec<_> = sistema::dischi().iter().flat_map(|d| file_di(d)).filter(|(f, _)| f.extension().and_then(|e| e.to_str()).is_some_and(|e| sistema::NEL_DISCO.contains(&e))).collect();
+            let montati: Vec<_> = sistema::dischi().iter().flat_map(|d| file_di(d)).filter(|(f, _)| f.extension().and_then(|e| e.to_str()).is_some_and(|e| sistema::NEL_DISCO.contains(&e.to_lowercase().as_str()))).collect();
             quale_file(&nome, &montati).or_else(|| quale_file(&nome, &scaricati))
                 .or_else(|| ["Desktop", "Documents", "Pictures", "Movies", "Music"].iter().find_map(|c| quale_file(&nome, &file_di(&sistema::cartella(c)?))))
         }).await?)
@@ -698,6 +698,15 @@ impl Motore {
         ensure!(aperto, adatta(&format!("macOS non ha aperto {nome}")));
         if let Some(app) = &app {
             return self.parte(app, vale).await;
+        }
+        if cfg!(windows) && sistema::installa(file) {
+            // La domanda di Windows può comparire un attimo dopo.
+            for _ in 0..6 {
+                if tokio::task::spawn_blocking(platform::system_asks).await.unwrap_or(false) {
+                    return Ok(Esito { frase: Some(format!("Windows vuole il tuo sì per aprire {nome}. Premilo tu, poi dimmi di continuare.")), ..Esito::default() });
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
         }
         if !file.extension().is_some_and(|e| e.eq_ignore_ascii_case(sistema::IMMAGINE)) {
             self.fai_venire_davanti(&aperte).await;

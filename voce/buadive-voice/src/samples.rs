@@ -4,10 +4,10 @@
 //! Each voice is a folder in `<data>/voci`, and its name is the name of the folder:
 //!
 //! ```text
-//! voci/riccardo/campione.mp3     10 to 30 seconds of one person speaking, without music
-//! voci/riccardo/testo.txt        the words heard in it, as they are said
-//! voci/riccardo/campione-2.mp3   up to two more, each with its own text
-//! voci/riccardo/testo-2.txt
+//! voci/laura/campione.mp3     10 to 30 seconds of one person speaking, without music
+//! voci/laura/testo.txt        the words heard in it, as they are said
+//! voci/laura/campione-2.mp3   up to two more, each with its own text
+//! voci/laura/testo-2.txt
 //! ```
 //!
 //! A recording can be mp3, wav, flac, m4a or opus. An mp3 is best: it is sent every time, and a wav of
@@ -344,13 +344,13 @@ pub(crate) mod tests {
         for (value, choice) in [
             ("", VoiceChoice::Default), ("  ", VoiceChoice::Default),
             (" 9ef642777cf34d59b4ba1c4a74fe43e4 ", VoiceChoice::Fish("9ef642777cf34d59b4ba1c4a74fe43e4".into())),
-            ("campione:riccardo", VoiceChoice::Sample("riccardo".into())),
+            ("campione:laura", VoiceChoice::Sample("laura".into())),
             (" Campione: La mia voce ", VoiceChoice::Sample("La mia voce".into())),
             ("campione:Nicolò", VoiceChoice::Sample("Nicolò".into())),
         ] {
             assert_eq!(VoiceChoice::parse(value).unwrap(), choice, "{value:?}");
         }
-        assert_eq!(VoiceChoice::Sample("riccardo".into()).to_string(), "campione:riccardo");
+        assert_eq!(VoiceChoice::Sample("laura".into()).to_string(), "campione:laura");
         for value in ["campione:", "campione:..", "campione:../altro", r"campione:..\altro", "campione:/etc", "campione:C:", "campione:.nascosta", "campione:nul", "campione:COM1"] {
             let error = VoiceChoice::parse(value).unwrap_err().to_string();
             assert!(error.contains("non va bene"), "{value:?}: {error}");

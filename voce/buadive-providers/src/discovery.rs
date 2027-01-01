@@ -96,8 +96,8 @@ pub fn resolve_executable(command: &str) -> Option<PathBuf> {
     search_dirs().into_iter().map(|dir| dir.join(command)).find(|path| usable_candidate(path))
 }
 
-/// A real program first. npm also leaves a `.cmd` launcher, which goes through `cmd.exe` and its
-/// own rules for quotes: what it would start is started directly.
+/// A real program first. npm also leaves a `.cmd` launcher, which goes through `cmd.exe`, and that takes
+/// neither a line break nor a long argument: what it would start is started directly, or nothing is.
 #[cfg(windows)]
 pub fn resolve_executable(command: &str) -> Option<PathBuf> {
     resolve_in(&search_dirs(), command)
@@ -108,7 +108,7 @@ fn resolve_in(dirs: &[PathBuf], command: &str) -> Option<PathBuf> {
     // Aliases of Store apps: there `claude.exe` is the chat app and not the command line.
     let dirs: Vec<&PathBuf> = dirs.iter().filter(|dir| !dir.ends_with("WindowsApps")).collect();
     let find = |extension: &str| dirs.iter().map(|dir| dir.join(format!("{command}.{extension}"))).find(|path| path.is_file());
-    find("exe").or_else(|| find("cmd").map(|launcher| launched_by(&launcher).unwrap_or(launcher))).or_else(|| find("bat"))
+    find("exe").or_else(|| dirs.iter().find_map(|dir| launched_by(&dir.join(format!("{command}.cmd")))))
 }
 
 /// The program or script that an npm launcher starts: the quoted path that begins with its own folder.
@@ -174,7 +174,7 @@ mod tests {
         let package = dir.join("node_modules").join("@anthropic-ai").join("claude-code");
         // As npm writes them today, for a program and for a script.
         file(&dir.join("claude.cmd"), "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\"   %*\r\n");
-        assert_eq!(resolve_in(std::slice::from_ref(&dir), "claude"), Some(dir.join("claude.cmd")), "nothing better is there yet");
+        assert_eq!(resolve_in(std::slice::from_ref(&dir), "claude"), None, "a launcher that leads nowhere");
         file(&package.join("bin").join("claude.exe"), "");
         assert_eq!(resolve_in(std::slice::from_ref(&dir), "claude"), Some(package.join("bin").join("claude.exe")));
 
@@ -194,7 +194,7 @@ mod tests {
         file(&store.join("claude.exe"), "");
         let dirs = [store.clone(), npm.clone(), local.clone()];
         assert_eq!(resolve_in(&dirs, "claude"), Some(local.join("claude.exe")));
-        assert_eq!(resolve_in(&dirs[..2], "claude"), Some(npm.join("claude.cmd")));
+        assert_eq!(resolve_in(&dirs[..2], "claude"), None);
         assert_eq!(resolve_in(&dirs[..1], "claude"), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
