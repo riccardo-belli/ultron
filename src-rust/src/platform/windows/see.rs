@@ -160,20 +160,28 @@ const CONTROLS: &[&str] = &[
 /// The address of the page in a browser window. The address bar may hold a draft, so it is never read.
 pub(super) unsafe fn document(win: &WindowInfo) -> Result<String> {
     let eyes = Eyes::open()?;
-    let page = eyes.page(win)?;
-    let address = page.and_then(|p| p.value(8000)).unwrap_or_default();
+    let address = eyes.address(win)?;
     ensure!(GetForegroundWindow() == hwnd(win) || active(win.pid) || foreground().is_ok_and(|now| same_window(&now, win)), "Focus changed");
-    Ok(if address.starts_with("https://") || address.starts_with("http://") { address } else { String::new() })
+    Ok(address)
 }
 impl Eyes {
-    unsafe fn page(&self, win: &WindowInfo) -> Result<Option<Seen>> {
+    unsafe fn address(&self, win: &WindowInfo) -> Result<String> {
         let root = self.api.ElementFromHandle(hwnd(win))?;
         let is = self.api.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_DocumentControlTypeId.0))?;
         let shown = self.api.CreatePropertyCondition(UIA_IsOffscreenPropertyId, &VARIANT::from(false))?;
-        let Ok(found) = root.FindFirstBuildCache(TreeScope_Descendants, &self.api.CreateAndCondition(&is, &shown)?, &self.cache()?) else {
-            return Ok(None);
+        let (wanted, cache) = (self.api.CreateAndCondition(&is, &shown)?, self.cache()?);
+        let of = |page: IUIAutomationElement| {
+            let page = Seen::of(page);
+            let address = page.value(8000).filter(|_| page.rect.contains(win.bounds.center()))?;
+            (address.starts_with("https://") || address.starts_with("http://")).then_some(address)
         };
-        Ok(Some(Seen::of(found)).filter(|p| p.rect.contains(win.bounds.center())))
+        // The first one is the page, unless the browser keeps panels of its own before it.
+        let Ok(first) = root.FindFirstBuildCache(TreeScope_Descendants, &wanted, &cache) else { return Ok(String::new()) };
+        if let Some(address) = of(first) {
+            return Ok(address);
+        }
+        let all = root.FindAllBuildCache(TreeScope_Descendants, &wanted, &cache)?;
+        Ok((1..all.Length()?.min(40)).filter_map(|i| all.GetElement(i).ok()).find_map(of).unwrap_or_default())
     }
 }
 /// A browser window that keeps no history says so in the name it gives to screen readers. A window never
