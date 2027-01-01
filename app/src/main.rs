@@ -19,6 +19,7 @@ mod storia;
 mod tasto;
 mod testa;
 mod voce;
+mod voci;
 
 use anyhow::Result;
 use cervello::{Cervello, Squadra};
@@ -120,10 +121,12 @@ fn credito(regia: State<'_, Pronta>) {
     }
 }
 
-/// La pagina per scegliere la voce è un comando nella cartella dell'app.
+/// La pagina per scegliere la voce vive per conto suo, perché riaccende Ultron.
 #[tauri::command]
 fn scegli_voce() {
-    if let Err(e) = sistema::avvio("Scegli la voce").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() {
+    let niente = std::process::Stdio::null;
+    let aperta = std::env::current_exe().and_then(|io| std::process::Command::new(io).arg(voci::PAGINA).current_dir(sistema::radice()).stdin(niente()).stdout(niente()).stderr(niente()).spawn());
+    if let Err(e) = aperta {
         tracing::warn!("La pagina delle voci non si apre: {e}");
     }
 }
@@ -232,6 +235,12 @@ fn main() {
         rete::servizio();
         return;
     }
+    if let Some(dove) = std::env::args().position(|a| a == voci::PAGINA) {
+        if let Err(e) = tauri::async_runtime::block_on(voci::servi(std::env::args().nth(dove + 1).and_then(|p| p.parse().ok()))) {
+            sistema::avviso(&format!("La pagina delle voci non si apre: {e:#}"));
+        }
+        return;
+    }
     sistema::uscita();
     // Il motore legge da qui la sua cartella. Nessun altro thread è ancora partito.
     unsafe {
@@ -275,6 +284,10 @@ fn main() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             finestre::crea(app.handle())?;
             menu(app.handle(), Arc::clone(&pronta))?;
+            {
+                let app = app.handle().clone();
+                sistema::quando_si_spegne(move || chiudi(&app));
+            }
             let h = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = avvia(h.clone(), pronta).await {

@@ -4,11 +4,12 @@ use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use tokio::process::Command;
-use windows::Win32::Foundation::{ERROR_SUCCESS, HANDLE, HWND};
+use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, HWND, WAIT_OBJECT_0};
 use windows::Win32::Storage::FileSystem::{FILE_TYPE_UNKNOWN, GetDriveTypeW, GetFileType, GetLogicalDrives};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize};
 use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
 use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+use windows::Win32::System::Threading::{CreateEventW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, SetEvent, WaitForSingleObject};
 use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_MENU};
 use windows::Win32::UI::Shell::{
     BHID_EnumItems, FOLDERID_AppsFolder, FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Profile, FOLDERID_Videos, IEnumShellItems, IShellItem, KF_FLAG_DEFAULT,
@@ -23,6 +24,8 @@ pub const NEL_DISCO: &[&str] = &["exe", "msi"];
 pub const IMMAGINE: &str = "iso";
 /// Windows lascia venire davanti una finestra nuova solo se la apre l'app in uso: qui può servire una spinta.
 pub const VENGONO_DAVANTI: bool = false;
+/// Com'è fatto un avvio nella cartella di Ultron.
+pub const AVVIO: &str = ".cmd";
 pub const PERMESSI: &str = "Impostazioni, Privacy e sicurezza";
 pub const SCELTA_DEL_MICROFONO: &str = "Impostazioni, Sistema, Audio";
 
@@ -247,18 +250,44 @@ pub fn a_riga_di_comando(comando: &str) -> Command {
     c
 }
 
-/// La cartella di Ultron, dove stanno gli avvii: sopra al programma, o quella da cui è partito.
-pub fn radice() -> PathBuf {
-    let programma = std::env::current_exe().unwrap_or_default();
-    programma.ancestors().skip(1).find(|c| c.join("Avvia Ultron.cmd").is_file()).map(Path::to_owned).or_else(|| std::env::current_dir().ok()).unwrap_or_default()
-}
-
 /// Un comando fra quelli che si aprono con un doppio clic nella cartella di Ultron, senza la finestra nera.
 pub fn avvio(nome: &str) -> std::process::Command {
     use std::os::windows::process::CommandExt;
-    let mut c = std::process::Command::new(radice().join(format!("{nome}.cmd")));
-    c.current_dir(radice()).creation_flags(CREATE_NO_WINDOW);
+    let radice = super::radice();
+    let mut c = std::process::Command::new(radice.join(nome));
+    c.current_dir(radice).creation_flags(CREATE_NO_WINDOW);
     c
+}
+
+/// L'Ultron aperto tiene chiuso il suo file.
+pub fn acceso() -> bool {
+    std::fs::File::open(dati().join("aperto")).is_ok_and(|f| matches!(f.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock)))
+}
+
+/// Il campanello di chi vuole chiudere Ultron: uno solo per chi ha fatto accesso al computer.
+const SPEGNITI: PCWSTR = windows::core::w!("Local\\UltronSpegniti");
+
+/// Chiede a Ultron di chiudersi.
+pub fn spegni() {
+    unsafe {
+        if let Ok(campanello) = OpenEventW(EVENT_MODIFY_STATE, false, SPEGNITI) {
+            let _ = SetEvent(campanello);
+            let _ = CloseHandle(campanello);
+        }
+    }
+}
+
+pub fn quando_si_spegne(fai: impl FnOnce() + Send + 'static) {
+    let _ = std::thread::Builder::new().name("campanello".into()).spawn(move || unsafe {
+        match CreateEventW(None, false, false, SPEGNITI) {
+            Ok(campanello) => {
+                if WaitForSingleObject(campanello, INFINITE) == WAIT_OBJECT_0 {
+                    fai();
+                }
+            }
+            Err(e) => tracing::warn!("Ultron si chiude solo a mano: {e}"),
+        }
+    });
 }
 
 /// Windows dà da solo lettura dello schermo e comandi. Il microfono l'utente può averlo chiuso, per tutti o

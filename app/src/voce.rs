@@ -66,7 +66,7 @@ pub struct Voce {
 /// La chiave di Fish Audio, tolta dall'ambiente all'avvio: i processi di Claude non la vedono.
 pub static CHIAVE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-fn impostazioni(cartella: &Path) -> AppConfig {
+pub fn impostazioni(cartella: &Path) -> AppConfig {
     let file = |nome: &str| cartella.join("voce").join(nome).to_string_lossy().into_owned();
     let voce = std::env::var("ULTRON_VOCE").ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| VOCE.to_owned());
     AppConfig {

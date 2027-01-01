@@ -17,6 +17,12 @@ pub fn cartella(nome: &str) -> Option<PathBuf> {
     if nome.is_empty() { casa() } else { cartella_di_casa(nome) }
 }
 
+/// La cartella di Ultron, dove stanno gli avvii e `.env`: sopra al programma, o quella da cui è partito.
+pub fn radice() -> PathBuf {
+    let programma = std::env::current_exe().unwrap_or_default();
+    programma.ancestors().skip(1).find(|c| c.join(format!("Avvia Ultron{AVVIO}")).is_file()).map(Path::to_owned).or_else(|| std::env::current_dir().ok()).unwrap_or_default()
+}
+
 /// Mette un file al posto di un altro in un colpo solo. Windows si rifiuta mentre qualcuno legge quello
 /// vecchio, e allora si riprova per mezzo secondo.
 pub fn scambia(nuovo: &Path, vecchio: &Path) -> std::io::Result<()> {
