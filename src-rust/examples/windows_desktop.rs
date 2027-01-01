@@ -330,9 +330,7 @@ mod live {
                 ensure!(f.document.is_some(), "no document");
                 ensure!(platform::uncovered(w.pid, &target(&f, "Il caffè spiegato bene")?.rect), "the link is not covered");
                 t.act(&w, target(&f, "Accetta tutti")?, Gesture::Click)?;
-                thread::sleep(Duration::from_millis(500));
-                let f = t.read()?;
-                ensure!(target(&f, "Accetta tutti").is_err(), "the banner is still there");
+                let f = wait(4., || t.read().ok().filter(|f| target(f, "Accetta tutti").is_err())).context("the banner is still there")?;
                 let reply = target(&f, "Aggiungi una risposta")?.clone();
                 platform::writes("Grazie mille");
                 t.act(&w, &reply, Gesture::Type { text: "Grazie mille".into(), submit: false })?;
