@@ -46,7 +46,7 @@ enum VoiceCmd {
 
 /// Enumerates all Windows WASAPI input microphones (deduplicated, with the system default listed first).
 pub fn list_input_devices() -> Vec<String> {
-    let host = cpal::default_host();
+    let host = crate::sound_host();
     let default_name = host
         .default_input_device()
         .and_then(|d| d.name().ok());
@@ -68,7 +68,7 @@ pub fn list_input_devices() -> Vec<String> {
 }
 
 fn select_input_device(preferred: Option<&str>) -> Result<cpal::Device> {
-    let host = cpal::default_host();
+    let host = crate::sound_host();
     if let Some(target) = preferred.map(str::trim).filter(|s| !s.is_empty()) {
         if let Ok(devs) = host.input_devices() {
             for d in devs {
@@ -558,61 +558,46 @@ fn build_resampled_input_stream(
     sample_fmt: cpal::SampleFormat,
     pcm_tx: mpsc::SyncSender<Vec<f32>>,
 ) -> Result<cpal::Stream> {
-    let src_rate = stream_cfg.sample_rate.0;
-    let channels = stream_cfg.channels as usize;
-    let err_fn = |err| tracing::warn!("cpal audio input error: {err}");
+    /// Any other kind of sample, turned into numbers between -1 and 1.
+    fn converted<T: cpal::SizedSample>(
+        device: &cpal::Device,
+        config: &cpal::StreamConfig,
+        mut on_audio: impl FnMut(&[f32]) + Send + 'static,
+    ) -> std::result::Result<cpal::Stream, cpal::BuildStreamError>
+    where
+        f32: cpal::FromSample<T>,
+    {
+        let mut samples = Vec::new();
+        device.build_input_stream(config, move |data: &[T], _| {
+            samples.clear();
+            samples.extend(data.iter().map(|&sample| <f32 as cpal::FromSample<T>>::from_sample_(sample)));
+            on_audio(&samples);
+        }, on_input_error, None)
+    }
 
-    let stream = match sample_fmt {
-        cpal::SampleFormat::F32 => {
-            let mut resampler = Resampler16k::new(src_rate, channels);
-            device.build_input_stream(
-                stream_cfg,
-                move |data: &[f32], _| {
-                    let mono16 = resampler.push_interleaved(data);
-                    if !mono16.is_empty() {
-                        let _ = pcm_tx.try_send(mono16);
-                    }
-                },
-                err_fn,
-                None,
-            )?
+    let mut resampler = Resampler16k::new(stream_cfg.sample_rate.0, stream_cfg.channels as usize);
+    let mut on_audio = move |data: &[f32]| {
+        let mono16 = resampler.push_interleaved(data);
+        if !mono16.is_empty() {
+            let _ = pcm_tx.try_send(mono16);
         }
-        cpal::SampleFormat::I16 => {
-            let mut resampler = Resampler16k::new(src_rate, channels);
-            device.build_input_stream(
-                stream_cfg,
-                move |data: &[i16], _| {
-                    let f32s: Vec<f32> = data.iter().map(|&s| s as f32 / 32768.0).collect();
-                    let mono16 = resampler.push_interleaved(&f32s);
-                    if !mono16.is_empty() {
-                        let _ = pcm_tx.try_send(mono16);
-                    }
-                },
-                err_fn,
-                None,
-            )?
-        }
-        cpal::SampleFormat::U16 => {
-            let mut resampler = Resampler16k::new(src_rate, channels);
-            device.build_input_stream(
-                stream_cfg,
-                move |data: &[u16], _| {
-                    let f32s: Vec<f32> = data
-                        .iter()
-                        .map(|&s| (s as f32 - 32768.0) / 32768.0)
-                        .collect();
-                    let mono16 = resampler.push_interleaved(&f32s);
-                    if !mono16.is_empty() {
-                        let _ = pcm_tx.try_send(mono16);
-                    }
-                },
-                err_fn,
-                None,
-            )?
-        }
-        other => return Err(anyhow!("unsupported mic sample format {:?}", other)),
     };
-    Ok(stream)
+    // WASAPI gives F32 on nearly every PC, and the format of the card with some drivers.
+    Ok(match sample_fmt {
+        cpal::SampleFormat::F32 => device.build_input_stream(stream_cfg, move |data: &[f32], _| on_audio(data), on_input_error, None)?,
+        cpal::SampleFormat::F64 => converted::<f64>(device, stream_cfg, on_audio)?,
+        cpal::SampleFormat::I8 => converted::<i8>(device, stream_cfg, on_audio)?,
+        cpal::SampleFormat::I16 => converted::<i16>(device, stream_cfg, on_audio)?,
+        cpal::SampleFormat::I32 => converted::<i32>(device, stream_cfg, on_audio)?,
+        cpal::SampleFormat::U8 => converted::<u8>(device, stream_cfg, on_audio)?,
+        cpal::SampleFormat::U16 => converted::<u16>(device, stream_cfg, on_audio)?,
+        cpal::SampleFormat::U32 => converted::<u32>(device, stream_cfg, on_audio)?,
+        other => return Err(anyhow!("unsupported mic sample format {:?}", other)),
+    })
+}
+
+fn on_input_error(err: cpal::StreamError) {
+    tracing::warn!("cpal audio input error: {err}");
 }
 
 /// Keeps the microphone on until it is dropped.
@@ -834,21 +819,18 @@ fn run_continuous_listening(
     speaker_verifier: &SpeakerVerifier,
     speech_guard: &SpeechFeedbackGuard,
     sound: Option<&mpsc::Receiver<Vec<f32>>>,
-    #[cfg(target_os = "macos")] quiet_mic: &mut Option<crate::echo::QuietMic>,
+    quiet_mic: &mut Option<crate::echo::QuietMic>,
 ) -> Result<ListenExit> {
     let device = if sound.is_none() { Some(select_input_device(selected_device.as_deref())?) } else { None };
     let dev_name = device.as_ref().map_or_else(|| "Suono di prova".into(), |d| d.name().unwrap_or_else(|_| "Default Mic".into()));
-    let quiet = if device.is_some() {
+    let quiet = if device.is_some() && cfg!(target_os = "macos") {
         prepare_quiet_mic(quiet_mic, &dev_name);
         quiet_mic.as_mut().map(|mic| mic.listen()).transpose()?
     } else {
         None
     };
-    let needs_plain = quiet.is_none();
-    #[cfg(not(target_os = "macos"))]
-    let needs_plain = true;
     let plain = match &device {
-        Some(device) if needs_plain => Some(start_plain_mic(device, &dev_name)?),
+        Some(device) if quiet.is_none() => Some(start_plain_mic(device, &dev_name)?),
         _ => None,
     };
     let pcm_rx = sound.or(plain.as_ref().map(|(_, rx)| rx));
@@ -1649,7 +1631,7 @@ fn is_filler_noise(text: &str) -> bool {
 /// resamples to 16 kHz, and reports device info, sample count, ambient/peak RMS, and Silero neural VAD probabilities.
 pub fn probe_microphone(duration_ms: u64) -> Result<String> {
     let cfg = buadive_core::VoiceConfig::default();
-    let host = cpal::default_host();
+    let host = crate::sound_host();
     let device = host
         .default_input_device()
         .ok_or_else(|| anyhow!("no default microphone found"))?;

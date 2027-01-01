@@ -1,7 +1,8 @@
 //! Quello che resta da una volta all'altra: le cose che l'utente ha chiesto di ricordare e i compiti che
-//! gli ha insegnato. Sta in un file solo, sul Mac, che si apre e si cancella a mano.
+//! gli ha insegnato. Sta in un file solo, sul computer, che si apre e si cancella a mano.
 
 use anyhow::{Context, Result};
+use crate::sistema;
 use buadive_core::italian::plain;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -117,12 +118,11 @@ impl Ricordi {
 
     /// Prima un file accanto, poi al posto di quello vecchio: un'interruzione a metà non perde niente.
     fn salva(&self) -> Result<()> {
-        use std::os::unix::fs::OpenOptionsExt;
         let nuovo = self.file.with_extension("nuovo");
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&nuovo).context("i ricordi non si salvano")?;
+        let mut f = sistema::privato(std::fs::OpenOptions::new().write(true).create(true).truncate(true)).open(&nuovo).context("i ricordi non si salvano")?;
         std::io::Write::write_all(&mut f, &serde_json::to_vec_pretty(self)?)?;
         f.sync_all()?;
-        Ok(std::fs::rename(&nuovo, &self.file)?)
+        Ok(sistema::scambia(&nuovo, &self.file)?)
     }
 
     pub fn ricorda(&mut self, fatto: &str) -> Result<()> {

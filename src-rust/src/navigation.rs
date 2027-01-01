@@ -152,6 +152,8 @@ pub(crate) fn application(raw: &str) -> Option<&'static str> {
 /// Cached index of locally installed macOS `.app` bundles so opening any installed
 /// app resolves in <1ms without an LLM round-trip.
 pub fn installed_application(raw: &str) -> Option<String> {
+    // Windows is asked first: the names below are mostly those of a Mac.
+    #[cfg(not(windows))]
     if let Some(known) = application(raw) {
         return Some(known.to_owned());
     }
@@ -208,7 +210,11 @@ pub fn installed_application(raw: &str) -> Option<String> {
         }
         found
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        crate::platform::windows::apps::installed(raw)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = raw;
         None

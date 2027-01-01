@@ -30,6 +30,8 @@ struct Passo {
     risposta: Option<String>,
     /// Una registrazione che entra nel microfono mentre Ultron parla, come l'eco delle casse.
     intanto: Option<PathBuf>,
+    /// Una seconda richiesta fatta mentre la prima è ancora in corso, dopo questi millisecondi.
+    accanto: Option<(u64, String)>,
     pausa: Option<u64>,
     /// Preme «\\» due volte e controlla che il microfono cambi.
     tocco: bool,
@@ -43,7 +45,7 @@ pub struct Prove {
 
 pub fn prepara() -> Result<(Option<Prove>, Option<sync::Receiver<Vec<f32>>>)> {
     let Some(file) = std::env::var_os("ULTRON_PROVA") else { return Ok((None, None)) };
-    let passi: Vec<Passo> = serde_json::from_slice(&std::fs::read(file)?).context("prova non leggibile")?;
+    let passi: Vec<Passo> = serde_json::from_str(std::fs::read_to_string(file)?.trim_start_matches('\u{feff}')).context("prova non leggibile")?;
     let esiti = std::env::var_os("ULTRON_PROVA_ESITI").map(PathBuf::from).context("manca ULTRON_PROVA_ESITI")?;
     if !passi.iter().any(|p| p.wav.is_some()) {
         return Ok((Some(Prove { passi, voce: None, esiti }), None));
@@ -91,7 +93,7 @@ impl Prove {
             tracing::error!("Prova interrotta: {e:#}");
         }
         if std::env::var_os("ULTRON_PROVA_RESTA").is_none() {
-            app.exit(0);
+            crate::chiudi(&app);
         }
     }
 
@@ -159,7 +161,14 @@ impl Prove {
                 }
                 anyhow::Ok(())
             };
-            let attesa = tokio::time::timeout(Duration::from_secs(50), resoconti.recv());
+            let attesa = async {
+                let Some((dopo, altra)) = &passo.accanto else { return tokio::time::timeout(Duration::from_secs(50), resoconti.recv()).await };
+                tokio::time::sleep(Duration::from_millis(*dopo)).await;
+                regia.richiesta(altra);
+                let primo = tokio::time::timeout(Duration::from_secs(50), resoconti.recv()).await.ok().flatten();
+                let _ = writeln!(esiti, "{}", json!({"arrivato_prima": primo}));
+                tokio::time::timeout(Duration::from_secs(50), resoconti.recv()).await
+            };
             let (r, a, b) = tokio::join!(attesa, intanto, risponde);
             a.and(b)?;
             let r = r.ok().flatten();
@@ -182,7 +191,7 @@ impl Prove {
                 "app": davanti.app, "titolo": davanti.titolo, "url": davanti.indirizzo,
             }))?;
             if let Some(comando) = &passo.poi {
-                let _ = tokio::process::Command::new("/bin/zsh").args(["-c", comando]).status().await;
+                let _ = crate::sistema::a_riga_di_comando(comando).status().await;
             }
             while regia.voce.parla() && da.elapsed() < Duration::from_secs(40) {
                 tokio::time::sleep(Duration::from_millis(50)).await;

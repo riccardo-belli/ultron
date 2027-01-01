@@ -1,4 +1,5 @@
 use crate::discovery::{account_env, resolve_executable, spawn_cli_command};
+use crate::family::Family;
 use crate::session_profile::{claude_assistant_args, claude_without_hooks, request_only, SessionProfile, TurnClock};
 use crate::types::{ChatImage, PermissionAnswer, PermissionRequest, TurnDelta, TurnRequest, TurnResponse};
 use anyhow::{anyhow, Context, Result};
@@ -9,7 +10,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin};
+use tokio::process::ChildStdin;
 use tokio::sync::{mpsc, oneshot, Mutex};
 
 /// Shell-safe single-line base system prompt (no quotes/pipes/newlines so Windows `cmd.exe`
@@ -45,8 +46,10 @@ struct LiveClaudeProcess {
     effort: ReasoningEffort,
     stdin: Arc<Mutex<ChildStdin>>,
     active_turn: Arc<Mutex<Option<ActiveClaudeTurn>>>,
-    child: Arc<Mutex<Option<Child>>>,
+    child: Arc<Mutex<Option<Family>>>,
     turns_sent: usize,
+    /// Which turn it was last used for.
+    turn: u64,
     last_system_prompt: String,
     clock: Arc<TurnClock>,
     assistant: bool,
@@ -131,6 +134,7 @@ impl LiveClaudeProcess {
 
         let mut child = cmd
             .spawn()
+            .map(Family::of)
             .with_context(|| format!("failed to spawn {} stream-json", exe.display()))?;
         let stdin = Arc::new(Mutex::new(child.stdin.take().unwrap()));
         let stdout = child.stdout.take().unwrap();
@@ -216,6 +220,7 @@ impl LiveClaudeProcess {
             active_turn,
             child: Arc::new(Mutex::new(Some(child))),
             turns_sent: 0,
+            turn: 0,
             last_system_prompt: String::new(),
             clock,
             assistant,
@@ -257,6 +262,8 @@ pub struct WarmClaudeClient {
     /// The conversation lives in the process, which is killed when a turn is cancelled.
     /// Its replacement gets these turns.
     history: Mutex<Vec<PastTurn>>,
+    /// How many turns have started. Two can overlap, and the last one to start keeps the conversation.
+    started: std::sync::atomic::AtomicU64,
 }
 
 impl WarmClaudeClient {
@@ -274,6 +281,7 @@ impl WarmClaudeClient {
             active: Arc::new(Mutex::new(None)),
             standby: Arc::new(Mutex::new(None)),
             history: Mutex::new(Vec::new()),
+            started: Default::default(),
         })
     }
 
@@ -307,6 +315,7 @@ impl WarmClaudeClient {
             active: Arc::new(Mutex::new(None)),
             standby: Arc::new(Mutex::new(None)),
             history: Mutex::new(Vec::new()),
+            started: Default::default(),
         }
     }
 
@@ -338,7 +347,7 @@ impl WarmClaudeClient {
         let clean_model = req.model.trim();
 
         // Record the request before anything can cancel it.
-        let earlier = {
+        let (earlier, request) = {
             let mut history = self.history.lock().await;
             if req.new_session {
                 history.clear();
@@ -349,14 +358,16 @@ impl WarmClaudeClient {
             } else {
                 format!("[{} screenshot(s) attached]\n{}", req.images.len(), req.prompt)
             };
-            history.push((request, None));
+            history.push((request.clone(), None));
             if history.len() > MAX_CLAUDE_HISTORY_TURNS {
                 history.remove(0);
             }
-            earlier
+            (earlier, request)
         };
+        let turn = self.started.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
 
         let mut proc = self.take_or_spawn_active(clean_model, req.effort, req.new_session).await?;
+        proc.turn = turn;
 
         // Include full SYSTEM_PROMPT once on turn 1 (or if system_prompt switched mid-session),
         // then omit on follow-up turns so Claude reuses its persistent KV-cached conversation!
@@ -475,16 +486,20 @@ impl WarmClaudeClient {
             return Err(anyhow!("Claude error: {msg}"));
         }
 
-        if let Some(turn) = self.history.lock().await.last_mut() {
-            turn.1 = Some(text.clone());
+        if let Some(past) = self.history.lock().await.iter_mut().rev().find(|past| past.1.is_none() && past.0 == request) {
+            past.1 = Some(text.clone());
         }
         proc.turns_sent += 1;
         if include_sys {
             proc.last_system_prompt = req.system_prompt.clone();
         }
-        if proc.is_alive().await {
-            *self.active.lock().await = Some(proc);
+        let alive = proc.is_alive().await;
+        let mut active = self.active.lock().await;
+        if alive && active.as_ref().is_none_or(|other| other.turn < turn) {
+            *active = Some(proc);
+            drop(active);
         } else {
+            drop(active);
             proc.shutdown().await;
         }
 
@@ -779,13 +794,30 @@ mod tests {
     use std::path::Path;
 
     /// Wraps a Python script in something that can be started like the Claude CLI.
+    #[cfg(unix)]
     fn python_shim(script: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let shim = script.with_extension("sh");
+        std::fs::write(&shim, format!("#!/bin/sh\nexec python3 \"{}\" \"$@\"\n", script.display())).unwrap();
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+        shim
+    }
+
+    /// A launcher like those of npm, so the arguments also pass through `cmd.exe`.
+    #[cfg(windows)]
+    fn python_shim(script: &Path) -> PathBuf {
+        let shim = script.with_extension("cmd");
+        std::fs::write(&shim, format!("@python -X utf8 \"{}\" %*\r\n", script.display())).unwrap();
+        shim
+    }
+
+    fn is_running(pid: &str) -> bool {
+        #[cfg(unix)]
+        return std::process::Command::new("ps").args(["-p", pid]).output().unwrap().status.success();
+        #[cfg(windows)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            let shim = script.with_extension("sh");
-            std::fs::write(&shim, format!("#!/bin/sh\nexec python3 \"{}\" \"$@\"\n", script.display())).unwrap();
-            std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
-            shim
+            let list = std::process::Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output().unwrap();
+            String::from_utf8_lossy(&list.stdout).split_whitespace().any(|word| word == pid)
         }
     }
 
@@ -858,7 +890,6 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn stopping_an_assistant_asks_claude_to_end_its_tool_and_then_ends_the_process() {
         let dir = std::env::temp_dir().join(format!("buadive-mock-claude-{}", uuid::Uuid::new_v4()));
@@ -866,7 +897,7 @@ for line in sys.stdin:
         let script = dir.join("mock_claude.py");
         // Notes what it receives while a tool runs, and never answers.
         std::fs::write(&script, r#"import sys, json, os, time
-log = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "log.txt"), "a")
+log = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "log.txt"), "a", newline="\n")
 log.write(f"pid {os.getpid()}\n"); log.flush()
 for line in sys.stdin:
     msg = json.loads(line)
@@ -886,7 +917,7 @@ time.sleep(60)
         client.cancel_active_turn().await;
         let log = || std::fs::read_to_string(dir.join("log.txt")).unwrap_or_default();
         let pid = log().lines().next().unwrap().trim_start_matches("pid ").to_string();
-        let alive = || std::process::Command::new("ps").args(["-p", &pid]).output().unwrap().status.success();
+        let alive = || is_running(&pid);
         let deadline = Instant::now() + Duration::from_secs(10);
         while alive() && Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -954,14 +985,13 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn stopping_refuses_the_open_questions_first() {
         let dir = std::env::temp_dir().join(format!("buadive-mock-claude-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("mock_claude.py");
         std::fs::write(&script, r#"import sys, json, os
-log = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "log.txt"), "a")
+log = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "log.txt"), "a", newline="\n")
 sys.stdin.readline()
 print(json.dumps({"type":"control_request","request_id":"p1","request":{"subtype":"can_use_tool","tool_name":"Write","input":{}}}), flush=True)
 for line in sys.stdin:

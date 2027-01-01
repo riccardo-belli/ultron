@@ -8,7 +8,7 @@ Ultron è distribuito con licenza MIT, come le due parti da cui nasce.
 | Ascolto e voce (`voce`) | [BUADive](https://github.com/AliSharjeell/BUADive), copyright (c) 2026 Ali Sharjeel, ridotto a quello che serve qui | MIT, testo in `voce/LICENSE` |
 | App (`app`) e script | scritti per Ultron, copyright (c) 2027 Riccardo Belli | MIT, testo in `LICENSE` |
 
-`scripts/installa.sh` scarica dai siti di chi li pubblica, non da questa repo:
+L'installazione (`scripts/installa.sh` su Mac, `scripts/installa.ps1` su Windows) scarica dai siti di chi li pubblica, non da questa repo:
 
 | File | Licenza |
 |---|---|

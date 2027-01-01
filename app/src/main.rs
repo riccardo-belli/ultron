@@ -1,3 +1,6 @@
+// Con le finestre e senza terminale: quello che scrive va nel registro, vedi `sistema::uscita`.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod cervello;
 mod decisione;
 mod elenco;
@@ -11,10 +14,12 @@ mod prova;
 mod regia;
 mod rete;
 mod ricordi;
+mod sistema;
 mod storia;
 mod tasto;
 mod testa;
 mod voce;
+mod voci;
 
 use anyhow::Result;
 use cervello::{Cervello, Squadra};
@@ -27,8 +32,11 @@ use tauri::{AppHandle, Manager, State};
 
 const MODELLO: &str = "claude-haiku-5-5";
 
+/// L'icona accanto all'orologio.
+const ICONA: &str = "ultron";
+
 pub fn dati() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Application Support/Ultron")
+    sistema::dati()
 }
 
 type Pronta = Arc<OnceLock<Arc<Regia>>>;
@@ -64,6 +72,12 @@ fn ferma(regia: State<'_, Pronta>) {
 #[tauri::command]
 fn zone(valore: Vec<[f64; 4]>) {
     finestre::zone(valore);
+}
+
+/// La tastiera torna alla finestra in cui si stava lavorando.
+#[tauri::command]
+fn restituisci() {
+    finestre::restituisci();
 }
 
 #[tauri::command]
@@ -107,18 +121,36 @@ fn credito(regia: State<'_, Pronta>) {
     }
 }
 
-/// La pagina per scegliere la voce è un comando nella cartella dell'app.
+/// La pagina per scegliere la voce vive per conto suo, perché riaccende Ultron.
 #[tauri::command]
 fn scegli_voce() {
-    if let Err(e) = std::process::Command::new("/bin/zsh").arg("Scegli la voce.command").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() {
+    let niente = std::process::Stdio::null;
+    let aperta = std::env::current_exe().and_then(|io| std::process::Command::new(io).arg(voci::PAGINA).current_dir(sistema::radice()).stdin(niente()).stdout(niente()).stderr(niente()).spawn());
+    if let Err(e) = aperta {
         tracing::warn!("La pagina delle voci non si apre: {e}");
     }
 }
 
 #[tauri::command]
 fn esci(app: AppHandle) {
+    chiudi(&app);
+}
+
+/// L'unica uscita. Gli appunti presi in prestito tornano all'utente.
+pub fn chiudi(app: &AppHandle) {
     reflexdesk::platform::end_loans();
+    #[cfg(target_os = "macos")]
     app.exit(0);
+    // Con il modello della voce in memoria, su Windows, si esce da qui. L'icona va tolta prima: resterebbe
+    // accanto all'orologio finché non ci passa sopra il mouse.
+    #[cfg(not(target_os = "macos"))]
+    {
+        let a = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            drop(a.remove_tray_by_id(ICONA));
+            buadive_voice::quit::now(0)
+        });
+    }
 }
 
 #[tauri::command(async)]
@@ -203,6 +235,13 @@ fn main() {
         rete::servizio();
         return;
     }
+    if let Some(dove) = std::env::args().position(|a| a == voci::PAGINA) {
+        if let Err(e) = tauri::async_runtime::block_on(voci::servi(std::env::args().nth(dove + 1).and_then(|p| p.parse().ok()))) {
+            sistema::avviso(&format!("La pagina delle voci non si apre: {e:#}"));
+        }
+        return;
+    }
+    sistema::uscita();
     // Il motore legge da qui la sua cartella. Nessun altro thread è ancora partito.
     unsafe {
         std::env::set_var("HOVER_DATA_DIR", dati());
@@ -229,20 +268,26 @@ fn main() {
     let _sola = match sola {
         Ok(f) => f,
         Err(_) => {
-            println!("Ultron è già aperto.");
+            sistema::avviso("Ultron è già aperto.");
             return;
         }
     };
+    sistema::registro_da_capo();
     buadive_voice::quit::allow_quit_while_listening();
     let pronta: Pronta = Arc::default();
     let esito = tauri::Builder::default()
         .manage(Arc::clone(&pronta))
-        .invoke_handler(tauri::generate_handler![foto, invia, microfono, ferma, conferma, zone, centro, dimentica, via_la_storia, muta, ricollega, credito, scegli_voce, esci])
+        .invoke_handler(tauri::generate_handler![foto, invia, microfono, ferma, conferma, zone, restituisci, centro, dimentica, via_la_storia, muta, ricollega, credito, scegli_voce, esci])
         .setup(move |app| {
             // Senza icona nel Dock: solo così la barra sta sopra le app a schermo intero.
+            #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             finestre::crea(app.handle())?;
             menu(app.handle(), Arc::clone(&pronta))?;
+            {
+                let app = app.handle().clone();
+                sistema::quando_si_spegne(move || chiudi(&app));
+            }
             let h = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = avvia(h.clone(), pronta).await {
@@ -265,16 +310,19 @@ fn menu(app: &AppHandle, pronta: Pronta) -> Result<()> {
         &PredefinedMenuItem::separator(app)?,
         &voce("esci", "Esci")?,
     ])?;
-    let mut icona = tauri::tray::TrayIconBuilder::new().menu(&menu).tooltip("Ultron").on_menu_event(move |app, e| {
+    let icona = tauri::tray::TrayIconBuilder::with_id(ICONA).menu(&menu).tooltip("Ultron").on_menu_event(move |app, e| {
         if e.id() == "esci" {
-            reflexdesk::platform::end_loans();
-            app.exit(0);
+            chiudi(app);
         }
         if e.id() == "ascolta" && let Some(r) = pronta.get() {
             r.tocco();
         }
     });
-    icona = icona.icon_templated(tauri::image::Image::from_bytes(include_bytes!("../icons/menu.png"))?);
+    // Sul Mac la sagoma prende il colore della barra dei menu. Altrove serve l'icona a colori, e un clic la apre.
+    #[cfg(target_os = "macos")]
+    let icona = icona.icon_templated(tauri::image::Image::from_bytes(include_bytes!("../icons/menu.png"))?);
+    #[cfg(not(target_os = "macos"))]
+    let icona = icona.icon(tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?);
     icona.build(app)?;
     let _ = app.get_webview_window("barra");
     Ok(())

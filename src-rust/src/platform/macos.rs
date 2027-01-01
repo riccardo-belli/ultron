@@ -141,24 +141,6 @@ fn reply_gives_way(pid: u32) -> Result<bool> {
     ensure!(!found.contains(&3), "The reply box already holds other words");
     Ok(false)
 }
-/// Where the pointer is and what the user is pointing at.
-#[derive(serde::Deserialize, Default, Clone, Debug)]
-#[serde(default)]
-pub struct Pointer {
-    pub x: f64,
-    pub y: f64,
-    pub display: u32,
-    pub app: String,
-    pub window: String,
-    pub role: String,
-    pub label: String,
-    pub rect: Rect,
-    /// The app in front and its window, where the selection is. The pointer may be over another one.
-    pub front: String,
-    pub front_window: String,
-    /// The text selected in the front app. Empty for a private window.
-    pub selected: String,
-}
 /// None when the pointer is over a private window.
 pub fn pointer() -> Option<Pointer> {
     let mut p: Pointer = decode(unsafe { rd_pointer() })?;
@@ -209,6 +191,10 @@ fn reach(w: &WindowInfo, points: &[(f64, f64)]) -> Result<Option<LetThrough>> {
         }
     }
     Ok(through)
+}
+/// Only Windows can tell.
+pub fn responds(_: &WindowInfo) -> bool {
+    true
 }
 /// Gives the keyboard back to the window in front when our own bar was the last thing used. It never
 /// takes it from an app the user went to.
@@ -269,12 +255,6 @@ pub fn click_at(w: &WindowInfo, (x, y): (f64, f64)) -> Result<()> {
     thread::sleep(Duration::from_millis(20));
     ensure!(unsafe { rd_mouse(1, x, y, 1) }, "Pointer event failed");
     Ok(())
-}
-/// A key of an app's own shortcuts, or a few letters typed one at a time.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Press {
-    Key { code: i32, flags: u64 },
-    Text(String),
 }
 pub fn press(w: &WindowInfo, keys: &[Press], live: &dyn Fn() -> bool) -> Result<()> {
     let held = w.app.eq_ignore_ascii_case("blender");
@@ -339,16 +319,6 @@ pub fn trash(file: &std::path::Path) -> bool {
 pub fn raise_window(w: &WindowInfo) -> bool {
     let title = CString::new(w.title.as_str()).unwrap_or_default();
     unsafe { rd_raise_window(w.pid as i32, w.bounds.x, w.bounds.y, w.bounds.w, w.bounds.h, title.as_ptr()) }
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Pasted {
-    /// The field shows the text.
-    Seen,
-    /// Sent to a field that cannot be read back.
-    Sent,
-    WindowChanged,
-    NoField,
-    Terminal,
 }
 /// Puts text in the field with the cursor, whole lines included.
 pub fn paste(pid: u32, text: &str) -> Pasted {

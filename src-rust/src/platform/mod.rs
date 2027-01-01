@@ -5,15 +5,15 @@ use std::sync::Arc;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::region;
 #[cfg(target_os = "macos")]
-pub use macos::{active, all_windows, at, click_at, close_window, draw, end_loans, expect_moves, focused_holds, full_screen_elsewhere, give_focus, hands_off, hover, in_field, lend_clipboard, paste, pointer, press, raise_window, snapshot, system_asks, trash, uncovered, writes, Loan, Native, Pasted, Pointer, Press};
+pub use macos::{active, all_windows, at, click_at, close_window, draw, end_loans, expect_moves, focused_holds, full_screen_elsewhere, give_focus, hands_off, hover, in_field, lend_clipboard, paste, pointer, press, raise_window, responds, snapshot, system_asks, trash, uncovered, writes, Loan, Native};
 #[cfg(windows)]
 pub(crate) use windows::region;
 #[cfg(windows)]
-pub use windows::Native;
+pub use windows::{active, all_windows, at, click_at, close_window, draw, end_loans, expect_moves, focused_holds, full_screen_elsewhere, give_focus, hands_off, hover, in_field, lend_clipboard, letting, paste, pointer, press, raise_window, responds, snapshot, system_asks, track_overlay, track_widget, trash, uncovered, writes, Loan, Native, TAG};
 #[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) mod unsupported;
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -21,6 +21,41 @@ pub use unsupported::Native;
 #[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn region() -> String {
     String::new()
+}
+
+/// Where the pointer is and what the user is pointing at.
+#[derive(serde::Deserialize, Default, Clone, Debug)]
+#[serde(default)]
+pub struct Pointer {
+    pub x: f64,
+    pub y: f64,
+    pub display: u32,
+    pub app: String,
+    pub window: String,
+    pub role: String,
+    pub label: String,
+    pub rect: Rect,
+    /// The app in front and its window, where the selection is. The pointer may be over another one.
+    pub front: String,
+    pub front_window: String,
+    /// The text selected in the front app. Empty for a private window.
+    pub selected: String,
+}
+/// A key of an app's own shortcuts, or a few letters typed one at a time. The codes are those of a Mac keyboard.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Press {
+    Key { code: i32, flags: u64 },
+    Text(String),
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pasted {
+    /// The field shows the text.
+    Seen,
+    /// Sent to a field that cannot be read back.
+    Sent,
+    WindowChanged,
+    NoField,
+    Terminal,
 }
 
 /// What this build can do on this operating system. The interface, error
@@ -93,8 +128,8 @@ pub fn capabilities() -> Capabilities {
             screen_capture: true,
             tab_batches: false,
             displays: false,
-            window_actions: false,
-            system_commands: false,
+            window_actions: true,
+            system_commands: true,
             grok_composer: false,
             credential_store: true,
             global_shortcut: true,
@@ -510,9 +545,12 @@ pub fn sheet(jpeg: &str) -> Option<(Rect, bool)> {
     let (columns, rows) = (160usize, 120usize);
     // Every pixel counts: a thin line parts two white areas.
     let mut blank = vec![true; columns * rows];
+    let mut brightest = vec![0u8; columns * rows];
     for (x, y, p) in picture.enumerate_pixels() {
+        let at = (y as usize * rows / h as usize) * columns + x as usize * columns / w as usize;
+        brightest[at] = brightest[at].max(p[0]);
         if p[0] < 244 {
-            blank[(y as usize * rows / h as usize) * columns + x as usize * columns / w as usize] = false;
+            blank[at] = false;
         }
     }
     // The largest rectangle under a row of bars, one row at a time.
@@ -539,8 +577,14 @@ pub fn sheet(jpeg: &str) -> Option<(Rect, bool)> {
         }
     }
     let (area, mut left, mut top, mut right, mut bottom) = best;
-    if area * 100 < columns * rows * 12 {
+    // A drawing leaves only pieces of a small sheet. What counts is the whole of it, further down.
+    if area * 100 < columns * rows * 3 {
         return None;
+    }
+    // The tools above a sheet can be a white of their own, a shade darker, and touch it.
+    let paper = brightest[(top + bottom) / 2 * columns + (left + right) / 2].saturating_sub(4);
+    for (blank, bright) in blank.iter_mut().zip(&brightest) {
+        *blank &= *bright >= paper;
     }
     // A drawing parts the white of the sheet. The piece around it reaches the edges of the sheet, and what
     // lies between is a few thin lines. A white window around a grey desk has much more in between.
@@ -568,8 +612,12 @@ pub fn sheet(jpeg: &str) -> Option<(Rect, bool)> {
         }
         let lines = (t..b).flat_map(|r| (l..e).map(move |c| r * columns + c)).filter(|&at| !white[at]).count();
         if lines * 4 <= size {
-            (left, top, right, bottom, used) = (l, t, e, b, true);
+            // Paint draws its own pointer on the sheet: a mark of a few cells is not a drawing.
+            (left, top, right, bottom, used) = (l, t, e, b, lines > 12);
         }
+    }
+    if (right - left) * (bottom - top) * 100 < columns * rows * 12 {
+        return None;
     }
     let (sx, sy) = (100. / columns as f64, 100. / rows as f64);
     Some((Rect { x: left as f64 * sx, y: top as f64 * sy, w: (right - left) as f64 * sx, h: (bottom - top) as f64 * sy }, used))
@@ -635,6 +683,16 @@ mod window_rules {
         let (s, used) = sheet(&base64::engine::general_purpose::STANDARD.encode(bytes.into_inner())).unwrap();
         assert!(!used && (s.x - 25.0).abs() < 1.6 && (s.w - 50.0).abs() < 1.6, "a white window around the sheet is not the sheet: {s:?}");
         assert!(sheet("no").is_none());
+        // Paint on Windows: the tools are almost white and lie right on the sheet.
+        let tools = image::RgbImage::from_fn(1000, 600, |x, y| image::Rgb(match (x, y) {
+            (_, 0..80) if x % 40 > 4 || y % 30 > 4 => [246; 3],
+            (4..600, 80..470) => [255; 3],
+            _ => [205; 3],
+        }));
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(tools).write_to(&mut bytes, image::ImageFormat::Jpeg).unwrap();
+        let (s, used) = sheet(&base64::engine::general_purpose::STANDARD.encode(bytes.into_inner())).unwrap();
+        assert!(!used && (s.y - 13.3).abs() < 1.7 && (s.w - 59.6).abs() < 1.7, "the tools are not part of the sheet: {s:?} {used}");
     }
     #[test]
     fn a_maximized_window_with_an_invisible_frame_is_still_captured() {

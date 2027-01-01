@@ -4,6 +4,7 @@
 use crate::cervello::Squadra;
 use crate::italiano;
 use crate::mano::{self, Gesto, Modello, Pezzo};
+use crate::sistema::{self, adatta};
 use anyhow::{Context, Result, bail, ensure};
 use crate::testa::Testa;
 use reflexdesk::engine::Runtime;
@@ -102,13 +103,9 @@ fn file_di(cartella: &Path) -> Vec<(PathBuf, std::time::SystemTime)> {
     }).collect()
 }
 
-fn dischi() -> Vec<PathBuf> {
-    std::fs::read_dir("/Volumes").map(|v| v.flatten().map(|d| d.path()).filter(|d| !d.is_symlink()).collect()).unwrap_or_default()
-}
-
-/// Un file che esegue qualcosa appena lo si apre. Le app no: per quelle c'è già il controllo di macOS.
+/// Un file che esegue qualcosa appena lo si apre.
 pub fn esegue(file: &Path) -> bool {
-    file.extension().and_then(|e| e.to_str()).is_some_and(|e| ["command", "sh", "zsh", "bash", "tool", "terminal", "scpt", "scptd", "applescript", "workflow", "jar", "py", "rb", "pl", "mobileconfig"].contains(&e.to_lowercase().as_str()))
+    file.extension().and_then(|e| e.to_str()).is_some_and(|e| sistema::ESEGUONO.contains(&e.to_lowercase().as_str()))
 }
 
 fn da_quanto(fa: Duration) -> String {
@@ -149,7 +146,8 @@ pub struct Davanti {
 
 /// Lì un a capo è un comando che parte. Il campo da solo non lo dice: il Terminale si presenta come «shell».
 fn e_un_terminale(app: &str) -> bool {
-    ["terminal", "terminale", "iterm", "iterm2", "warp", "ghostty", "wezterm", "alacritty", "kitty"].contains(&app.to_lowercase().as_str())
+    ["terminal", "terminale", "iterm", "iterm2", "warp", "ghostty", "wezterm", "alacritty", "kitty", "windows terminal", "windows powershell", "powershell", "pwsh", "cmd", "command prompt", "prompt dei comandi", "windows command processor",
+        "processore dei comandi di windows", "console window host", "git bash", "mintty"].contains(&app.to_lowercase().as_str())
 }
 
 const MAIUSCOLO: u64 = 1 << 17;
@@ -157,6 +155,11 @@ const MAIUSCOLO: u64 = 1 << 17;
 /// Il punto della finestra di Blender dove di norma sta la scena.
 fn scena(finestra: &WindowInfo) -> (f64, f64) {
     mano::sullo_schermo(&finestra.bounds, (38.0, 45.0))
+}
+
+/// Il foglio trovato è la finestra intera, dal titolo in giù: l'app non ha ancora disegnato niente.
+fn tutta_bianca(foglio: &Rect) -> bool {
+    foglio.y < 8.0 && foglio.h > 88.0 && foglio.w > 94.0
 }
 
 /// Blender non ha preso la riga, o l'utente si è messo in mezzo: la console non deve restare al posto della
@@ -207,7 +210,7 @@ impl Motore {
             let mut fermate = 0;
             let mut sequenza = sorvegliato.lock.sequence();
             loop {
-                // Escape due volte ferma tutto. Il controllo si riaggancia da solo quando macOS concede il permesso.
+                // Escape due volte ferma tutto. Il controllo si riaggancia da solo quando arriva il permesso.
                 let _ = device.monitor(sorvegliato.lock.clone());
                 let ora = sorvegliato.lock.emergencies();
                 if ora != fermate {
@@ -229,10 +232,9 @@ impl Motore {
         Ok(Self { rt, cartella: cartella.to_owned(), ultimo: parking_lot::Mutex::default(), turno: tokio::sync::Mutex::default(), pause })
     }
 
-    /// Quello che manca nelle Impostazioni di Sistema, o niente.
+    /// I permessi che mancano nelle impostazioni del computer, o niente.
     pub fn manca(&self) -> Vec<&'static str> {
-        let p = self.rt.device.permissions();
-        [(p.accessibility, "Accessibilità"), (p.capture, "Registrazione schermo"), (p.microphone, "Microfono")].into_iter().filter(|(ok, _)| !ok).map(|(_, nome)| nome).collect()
+        sistema::mancano(&self.rt.device.permissions())
     }
 
     pub fn pronto(&self) -> bool {
@@ -381,46 +383,63 @@ impl Motore {
         false
     }
 
-    /// Apre una cartella e controlla che il Finder sia davanti con quella finestra.
+    /// Apre una cartella e controlla che il programma delle cartelle sia davanti con quella finestra.
     pub async fn cartella(&self, nome: &str, vale: Vale<'_>) -> Result<Esito> {
-        let casa = std::env::var_os("HOME").map(std::path::PathBuf::from).context("cartella personale")?;
-        let percorso = if nome.is_empty() { casa } else { casa.join(nome) };
+        let percorso = sistema::cartella(nome).context("cartella personale")?;
         ensure!(percorso.is_dir(), "la cartella non esiste");
         ensure!(vale(), "stopped");
-        let uscita = tokio::process::Command::new("/usr/bin/open").arg("--").arg(&percorso).status().await?;
-        ensure!(uscita.success(), "il Finder non ha aperto la cartella");
+        let aperte = self.finestre().await;
+        ensure!(sistema::apri(&percorso).await?, adatta("il Finder non ha aperto la cartella"));
+        self.fai_venire_davanti(&aperte).await;
         let da = Instant::now();
         while da.elapsed() < Duration::from_secs(3) {
-            if self.davanti().await.is_ok_and(|d| d.app.eq_ignore_ascii_case("Finder")) {
+            if self.davanti().await.is_ok_and(|d| d.app.eq_ignore_ascii_case(sistema::ESPLORA)) {
                 return Ok(Esito { verificato: true, ..Esito::default() });
             }
             tokio::time::sleep(Duration::from_millis(80)).await;
         }
-        bail!("il Finder non è arrivato davanti")
+        bail!(adatta("il Finder non è arrivato davanti"))
+    }
+
+    /// Dove le finestre nuove non vengono davanti da sole, ci si porta quella comparsa dopo `prima`.
+    async fn fai_venire_davanti(&self, prima: &[WindowInfo]) {
+        let da = Instant::now();
+        while !sistema::VENGONO_DAVANTI && da.elapsed() < Duration::from_millis(2500) {
+            let ora = self.finestre().await;
+            match ora.iter().position(|f| prima.iter().all(|p| p.id != f.id)) {
+                Some(0) => return,
+                // Un attimo le serve comunque per arrivare da sola.
+                Some(posto) if da.elapsed() > Duration::from_millis(500) => {
+                    self.porta(ora[posto].clone()).await;
+                    return;
+                }
+                _ if ora.first().map(|f| f.id) != prima.first().map(|f| f.id) => return,
+                _ => tokio::time::sleep(Duration::from_millis(80)).await,
+            }
+        }
     }
 
     /// Cerca un file per nome dove l'utente li tiene, solo al primo livello. «latest» è l'ultimo scaricato.
     pub async fn trova_file(&self, nome: &str) -> Result<Option<PathBuf>> {
-        let casa = PathBuf::from(std::env::var_os("HOME").context("cartella personale")?);
+        let scaricati = sistema::cartella("Downloads").context("cartella personale")?;
         let nome = nome.trim().to_owned();
         Ok(tokio::task::spawn_blocking(move || {
-            let scaricati = file_di(&casa.join("Downloads"));
+            let scaricati = file_di(&scaricati);
             if ["latest", "latest download", "last", "last download", "newest", "ultimo"].contains(&nome.to_lowercase().as_str()) {
                 return scaricati.into_iter().max_by_key(|(_, quando)| *quando).map(|(f, _)| f);
             }
-            // Un disco appena aperto viene prima dell'immagine da cui arriva. Il disco del Mac è un collegamento e non c'è.
-            let montati: Vec<_> = dischi().iter().flat_map(|d| file_di(d)).filter(|(f, _)| f.extension().is_some_and(|e| e == "app" || e == "pkg")).collect();
+            // Un disco appena aperto viene prima dell'immagine da cui arriva.
+            let montati: Vec<_> = sistema::dischi().iter().flat_map(|d| file_di(d)).filter(|(f, _)| f.extension().and_then(|e| e.to_str()).is_some_and(|e| sistema::NEL_DISCO.contains(&e.to_lowercase().as_str()))).collect();
             quale_file(&nome, &montati).or_else(|| quale_file(&nome, &scaricati))
-                .or_else(|| ["Desktop", "Documents", "Pictures", "Movies", "Music"].iter().find_map(|c| quale_file(&nome, &file_di(&casa.join(c)))))
+                .or_else(|| ["Desktop", "Documents", "Pictures", "Movies", "Music"].iter().find_map(|c| quale_file(&nome, &file_di(&sistema::cartella(c)?))))
         }).await?)
     }
 
     /// Un file da buttare: solo se il nome è proprio quello, e mai dentro un disco montato.
     pub async fn trova_identico(&self, nome: &str) -> Result<Option<PathBuf>> {
-        let casa = PathBuf::from(std::env::var_os("HOME").context("cartella personale")?);
         let cerca = parole_del_nome(nome);
         Ok(tokio::task::spawn_blocking(move || {
-            ["Downloads", "Desktop", "Documents", "Pictures", "Movies", "Music"].iter().flat_map(|c| file_di(&casa.join(c))).map(|(f, _)| f)
+            ["Downloads", "Desktop", "Documents", "Pictures", "Movies", "Music"].iter().filter_map(|c| sistema::cartella(c)).flat_map(|c| file_di(&c)).map(|(f, _)| f)
                 .find(|f| !cerca.is_empty() && [f.file_name(), f.file_stem()].into_iter().flatten().filter_map(|n| n.to_str()).any(|n| parole_del_nome(n) == cerca))
         }).await?)
     }
@@ -450,7 +469,7 @@ impl Motore {
 
     /// Che cosa c'è in una cartella, dal più recente.
     pub async fn contenuto(&self, nome: &'static str) -> Result<String> {
-        let cartella = PathBuf::from(std::env::var_os("HOME").context("cartella personale")?).join(nome);
+        let cartella = sistema::cartella(nome).context("cartella personale")?;
         tokio::task::spawn_blocking(move || {
             let tutti = in_cartella(&cartella).with_context(|| format!("la cartella {nome} non si lascia leggere"))?;
             let righe: Vec<String> = tutti.iter().take(15).map(|f| format!("«{}»{}, {}", f.nome, if f.in_corso { " ancora in arrivo" } else { "" }, da_quanto(f.fa))).collect();
@@ -517,7 +536,7 @@ impl Motore {
         let scrivi = |m: &Modello| -> Result<()> {
             let dati = serde_json::json!({ "gettone": gettone, "come": m.come, "pezzi": m.pezzi, "prima": prima, "chiuso": m.chiuso, "intero": m.intero });
             std::fs::write(cartella.join("blender.tmp"), serde_json::to_vec(&dati)?)?;
-            Ok(std::fs::rename(cartella.join("blender.tmp"), cartella.join("blender.json"))?)
+            Ok(sistema::scambia(&cartella.join("blender.tmp"), &cartella.join("blender.json"))?)
         };
         let mut scritto = cantiere.lock().clone();
         ensure!(!scritto.pezzi.is_empty(), "il modello è arrivato vuoto");
@@ -545,8 +564,13 @@ impl Motore {
             platform::give_focus(&finestra);
             // Una mano che si allontana dal mouse in questo mezzo secondo non è un «fermati».
             platform::expect_moves(2.0);
-            // Esc chiude la schermata iniziale, Maiusc+F4 mette la console al posto della scena sotto il mouse.
-            batti(53, 0)?;
+            // Esc chiude la schermata iniziale. La prima volta in assoluto ce n'è più d'una, una sopra l'altra: un
+            // avviso sulla scheda video e la scelta di lingua e tasti. Senza niente da chiudere Esc non fa niente.
+            for _ in 0..3 {
+                batti(53, 0)?;
+                std::thread::sleep(Duration::from_millis(110));
+            }
+            // Maiusc+F4 mette la console al posto della scena sotto il mouse.
             batti(118, MAIUSCOLO)?;
             let mut prestito = None;
             let mut lancia = || -> Result<bool> {
@@ -645,7 +669,7 @@ impl Motore {
         }
     }
 
-    /// Un'app scaricata: macOS può fermarla per chiedere all'utente, e lì non si risponde al posto suo.
+    /// Un'app scaricata: il sistema può fermarla per chiedere all'utente, e lì non si risponde al posto suo.
     async fn parte(&self, app: &str, vale: Vale<'_>) -> Result<Esito> {
         let (da, mut chiesto) = (Instant::now(), None::<Instant>);
         while da.elapsed() < Duration::from_secs(20) {
@@ -660,7 +684,7 @@ impl Motore {
             if tokio::task::spawn_blocking(platform::system_asks).await.unwrap_or(false) {
                 // La stessa finestra compare anche mentre controlla il file, e poi se ne va da sola.
                 if chiesto.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(1800) {
-                    return Ok(Esito { frase: Some(format!("macOS vuole il tuo sì per aprire {app}, perché arriva da internet. Premi Apri tu.")), ..Esito::default() });
+                    return Ok(Esito { frase: Some(adatta(&format!("macOS vuole il tuo sì per aprire {app}, perché arriva da internet. Premi Apri tu."))), ..Esito::default() });
                 }
             } else {
                 chiesto = None;
@@ -673,30 +697,41 @@ impl Motore {
     /// Apre un file con il suo programma. Di un'immagine disco dice che cosa contiene.
     pub async fn apri_file(&self, file: &Path, vale: Vale<'_>) -> Result<Esito> {
         ensure!(vale(), "stopped");
-        let app = file.extension().is_some_and(|e| e == "app").then(|| file.file_stem().and_then(|n| n.to_str()).unwrap_or_default().to_owned());
+        let app = sistema::e_una_app(file).then(|| file.file_stem().and_then(|n| n.to_str()).unwrap_or_default().to_owned());
         if let Some(app) = &app && tokio::task::spawn_blocking(platform::system_asks).await.unwrap_or(false) {
             // Aprirla di nuovo metterebbe una seconda domanda sopra la prima.
             return self.parte(app, vale).await;
         }
-        let prima = dischi();
-        let uscita = tokio::process::Command::new("/usr/bin/open").arg(file).status().await?;
+        let (prima, aperte) = (sistema::dischi(), self.finestre().await);
+        let aperto = sistema::apri(file).await?;
         let nome = file.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-        ensure!(uscita.success(), "macOS non ha aperto {nome}");
+        ensure!(aperto, adatta(&format!("macOS non ha aperto {nome}")));
         if let Some(app) = &app {
             return self.parte(app, vale).await;
         }
-        if !file.extension().is_some_and(|e| e.eq_ignore_ascii_case("dmg")) {
-            return Ok(Esito { verificato: true, ..Esito::default() });
+        if cfg!(windows) && sistema::installa(file) {
+            // La domanda di Windows può comparire un attimo dopo.
+            for _ in 0..6 {
+                if tokio::task::spawn_blocking(platform::system_asks).await.unwrap_or(false) {
+                    return Ok(Esito { frase: Some(format!("Windows vuole il tuo sì per aprire {nome}. Premilo tu, poi dimmi di continuare.")), ..Esito::default() });
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        }
+        if !file.extension().is_some_and(|e| e.eq_ignore_ascii_case(sistema::IMMAGINE)) {
+            self.fai_venire_davanti(&aperte).await;
+            let letto = sistema::installa(file).then(|| format!("{nome} è partito. Se compare la sua finestra va seguita con Click sui suoi pulsanti, finché dice che ha finito"));
+            return Ok(Esito { verificato: letto.is_none(), frase: None, letto });
         }
         // Un'immagine grande si controlla prima di comparire.
         let da = Instant::now();
         while da.elapsed() < Duration::from_secs(40) {
             ensure!(vale(), "stopped");
             tokio::time::sleep(Duration::from_millis(200)).await;
-            if let Some(nuovo) = dischi().into_iter().find(|d| !prima.contains(d)) {
+            if let Some(nuovo) = sistema::dischi().into_iter().find(|d| !prima.contains(d)) {
                 tokio::time::sleep(Duration::from_millis(300)).await;
                 let dentro: Vec<String> = file_di(&nuovo).iter().filter_map(|(f, _)| f.file_name().and_then(|n| n.to_str()).map(str::to_owned)).take(12).collect();
-                return Ok(Esito { verificato: true, frase: None, letto: Some(format!("{nome} è aperto come disco «{}». Contiene: {}", nuovo.file_name().and_then(|n| n.to_str()).unwrap_or_default(), dentro.join(", "))) });
+                return Ok(Esito { verificato: true, frase: None, letto: Some(format!("{nome} è aperto come disco «{}». Contiene: {}", nuovo.file_name().map_or_else(|| nuovo.to_string_lossy(), |n| n.to_string_lossy()), dentro.join(", "))) });
             }
         }
         Ok(Esito { verificato: true, frase: None, letto: Some(format!("{nome} è aperto, ma non è comparso nessun disco nuovo: forse era già montato")) })
@@ -704,7 +739,7 @@ impl Motore {
 
     /// A che punto sono i download: si guarda la cartella due volte, così si sa anche quanto vanno veloci.
     pub async fn scaricati(&self) -> Result<String> {
-        let cartella = std::path::PathBuf::from(std::env::var_os("HOME").context("cartella personale")?).join("Downloads");
+        let cartella = sistema::cartella("Downloads").context("cartella personale")?;
         tokio::task::spawn_blocking(move || {
             let prima = in_cartella(&cartella).context("la cartella Download non si lascia leggere")?;
             if !prima.iter().any(|f| f.in_corso) {
@@ -719,6 +754,23 @@ impl Motore {
     /// Le finestre aperte su tutti gli schermi, da quella davanti. Una privata non dice il suo titolo.
     pub async fn finestre(&self) -> Vec<WindowInfo> {
         tokio::task::spawn_blocking(platform::all_windows).await.unwrap_or_default()
+    }
+
+    /// La finestra davanti è di quell'app e risponde, per tre volte di fila: mentre si prepara lo fa a tratti.
+    pub async fn risponde(&self, app: &str) -> bool {
+        if !cfg!(windows) {
+            return true;
+        }
+        for volta in 0..3 {
+            if volta > 0 {
+                tokio::time::sleep(Duration::from_millis(120)).await;
+            }
+            let Some(finestra) = self.finestre().await.into_iter().next().filter(|f| f.app.eq_ignore_ascii_case(app)) else { return false };
+            if !tokio::task::spawn_blocking(move || platform::responds(&finestra)).await.unwrap_or(false) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Le finestre a tutto schermo negli altri spazi: si raggiungono aprendo la loro app.
@@ -882,6 +934,11 @@ impl Motore {
                 }
                 foto => foto?,
             };
+            // Paint di Windows 11 appena aperto è tutto bianco: il foglio si riconosce quando ci sono gli strumenti.
+            if cfg!(windows) && da.elapsed() < Duration::from_secs(6) && crate::mano::app_da_disegno(&foto.window.app) && self.foglio(&foto).await.is_some_and(|(r, _)| tutta_bianca(&r)) {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                continue;
+            }
             // Una pagina appena aperta è ancora vuota o a metà: chi la guarda adesso inventa.
             let ora = crate::elenco::nella_pagina(&foto);
             uguali = if prima.is_some_and(|p: usize| p.abs_diff(ora) <= p / 12) { uguali + 1 } else { 0 };
@@ -913,6 +970,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn una_finestra_ancora_bianca_non_e_un_foglio() {
+        let r = |x, y, w, h| Rect { x, y, w, h };
+        assert!(tutta_bianca(&r(1.0, 4.0, 98.0, 94.0)));
+        // Paint vecchio, Paint di Windows 11, Paint a tutto schermo.
+        assert!(!tutta_bianca(&r(1.0, 18.0, 75.0, 74.0)) && !tutta_bianca(&r(12.0, 30.0, 75.0, 63.0)) && !tutta_bianca(&r(0.0, 13.0, 100.0, 85.0)));
+    }
+
+    #[test]
     fn un_file_si_trova_per_nome() {
         let t = |s: u64| std::time::UNIX_EPOCH + Duration::from_secs(s);
         let file: Vec<_> = [("blender-5.3.1-macos-arm64.dmg", 10), ("Fattura Rossi.pdf", 20), ("fattura_rossi (1).pdf", 30), ("report.pdf", 5), ("report vendite.pdf", 40), ("installa.command", 1)].map(|(n, q)| (PathBuf::from("/x").join(n), t(q))).to_vec();
@@ -921,7 +986,10 @@ mod tests {
             ("fattura", Some("fattura_rossi (1).pdf")), ("Fattura Rossi", Some("Fattura Rossi.pdf")), ("contratto", None), ("", None)] {
             assert_eq!(trova(detto).as_deref(), atteso, "{detto}");
         }
+        #[cfg(target_os = "macos")]
         assert!(esegue(Path::new("/x/installa.command")) && !esegue(Path::new("/x/blender.dmg")));
+        #[cfg(windows)]
+        assert!(esegue(Path::new("x/Installa.CMD")) && esegue(Path::new("x/setup.exe")) && !esegue(Path::new("x/blender.iso")) && !esegue(Path::new("x/fattura.pdf")));
     }
 
     #[test]

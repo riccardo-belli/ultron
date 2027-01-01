@@ -438,6 +438,7 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -457,6 +458,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -4880,6 +4882,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "axum",
  "base64 0.22.1",
  "buadive-core",
  "buadive-providers",
@@ -4891,6 +4894,7 @@ dependencies = [
  "objc2-core-graphics",
  "parking_lot",
  "reflexdesk",
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
  "tauri",
@@ -4899,6 +4903,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "windows 0.62.2",
 ]
 
 [[package]]

@@ -1,6 +1,7 @@
 //! Una sessione di Claude Code tenuta aperta, da BUADive.
 pub mod claude_stream;
 pub mod discovery;
+mod family;
 pub mod session_profile;
 pub mod types;
 
