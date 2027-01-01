@@ -10,7 +10,10 @@ public class M {
   [StructLayout(LayoutKind.Sequential)] struct IN { public uint type; public U u; }
   [DllImport("user32.dll")] static extern uint SendInput(uint n, IN[] i, int size);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
-  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(long p, uint f);
+  [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr m, int t, out uint x, out uint y);
+  public static double Scala() { SetThreadDpiAwarenessContext((IntPtr)(-4)); uint x, y; GetDpiForMonitor(MonitorFromPoint(0, 1), 0, out x, out y); return x / 96.0; }
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
@@ -28,10 +31,9 @@ public class M {
   public static string Lingua(string id) { var l = LoadKeyboardLayout(id, 1); var h = GetForegroundWindow(); PostMessage(h, 0x50, IntPtr.Zero, l); Thread.Sleep(600); uint p; return GetKeyboardLayout(GetWindowThreadProcessId(h, out p)).ToInt64().ToString("x"); }
 }
 '@ -ReferencedAssemblies System.Windows.Forms, System.Drawing
-[M]::SetProcessDPIAware() | Out-Null
+$scala = [M]::Scala()
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $s = [System.Windows.Forms.SystemInformation]::PrimaryMonitorSize; $cx = [int]($s.Width / 2)
-$scala = [System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero).DpiX / 96
 $n = 0
 function Foto($nome) {
     $b = New-Object System.Drawing.Bitmap $s.Width, $s.Height; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size)

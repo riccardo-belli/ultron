@@ -1,9 +1,10 @@
 ﻿# Una schermata, o una ogni mezzo secondo finché c'è il file «film». Uso: foto.ps1 <file.jpg> | foto.ps1 -Film <cartella>
 param([string]$File, [string]$Film)
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-Add-Type 'using System.Runtime.InteropServices; public class D { [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); }'
-[D]::SetProcessDPIAware() | Out-Null
+Add-Type 'using System.Runtime.InteropServices; public class D { [DllImport("user32.dll")] public static extern System.IntPtr SetThreadDpiAwarenessContext(System.IntPtr c); }'
+[D]::SetThreadDpiAwarenessContext([IntPtr]-4) | Out-Null
 function Scatta($dove, $larga) {
+    [D]::SetThreadDpiAwarenessContext([IntPtr]-4) | Out-Null
     $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
     $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
     $g = [System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)

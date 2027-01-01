@@ -71,6 +71,16 @@ Pulisci
 Passo 'compila' 40 'cargo' "build --target $t -p reflexdesk --example windows_desktop"
 Passo 'schermo' 9 "target/$t/debug/examples/windows_desktop.exe" 'esiti/schermo'
 Pulisci
+# Di nuovo, con lo schermo ingrandito.
+powershell -NoProfile -ExecutionPolicy Bypass -File lab/scala.ps1 2 | Tee-Object esiti/scala.txt
+./lab/app.ps1 -Nome app150 -Programma $u
+Pulisci
+./lab/app.ps1 -Nome mani150 -Passi lab/passi-mani.json -Programma $u -Mani
+Pulisci
+Remove-Item env:ULTRON_PROVA, env:ULTRON_PROVA_ESITI, env:ULTRON_PROVA_RESTA, env:ULTRON_SI_VEDE, env:ULTRON_MUTO, env:ULTRON_SENZA_POSTA -ErrorAction SilentlyContinue
+Passo 'schermo150' 9 "target/$t/debug/examples/windows_desktop.exe" 'esiti/schermo150'
+Pulisci
+powershell -NoProfile -ExecutionPolicy Bypass -File lab/scala.ps1 0 | Tee-Object -Append esiti/scala.txt
 Passo 'prove' 40 'cargo' "test --target $t --workspace --no-fail-fast"
 rustup component add clippy *> esiti/clippy-metti.txt
 Passo 'clippy' 25 'cargo' "clippy --target $t --workspace --all-targets"
