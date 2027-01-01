@@ -2007,6 +2007,10 @@ mod tests {
         ] {
             assert_eq!(mi_piace_al_commento(detto), quale, "{detto}");
         }
+        // Nessun'altra regola se lo prende prima: «metti» fa partire la musica.
+        for detto in ["Metti mi piace al secondo commento", "Metti un like al commento di Anna", "Mettigli mi piace", "Metti mi piace a Davide", "Lascia un like a Marco", "Rispondi a Davide e mettigli mi piace", "Ultron, metti mi piace al primo commento"] {
+            assert!(subito(detto).is_none() && numero_del_video(detto).is_none() && nella_ricerca(detto).is_none() && video_va(detto).is_none() && leggi_commenti(detto).is_none() && !ai_commenti(detto) && cerca_e_apri(detto).is_none(), "{detto}");
+        }
         assert_eq!((somiglia_a_chi("Davide", "@davidebianchi12"), somiglia_a_chi("Paolo", "@paola-v"), somiglia_a_chi("Davide", "@robo-7")), (2, 1, 0));
         assert_eq!(nome_chiesto("Metti mi piace ad Anna e rispondi a Marco"), Some("Marco"));
         assert_eq!(nome_chiesto("Metti mi piace al commento di Anna"), Some("Anna"));
