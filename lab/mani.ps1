@@ -1,4 +1,4 @@
-# Come farebbe una persona: tastiera e mouse dal di fuori, con Ultron acceso. I tasti portano il segno delle prove.
+﻿# Come farebbe una persona: tastiera e mouse dal di fuori, con Ultron acceso. I tasti portano il segno delle prove.
 param([string]$Dove)
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @'

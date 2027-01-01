@@ -1,4 +1,4 @@
-# Una schermata, o una ogni mezzo secondo finché c'è il file «film». Uso: foto.ps1 <file.jpg> | foto.ps1 -Film <cartella>
+﻿# Una schermata, o una ogni mezzo secondo finché c'è il file «film». Uso: foto.ps1 <file.jpg> | foto.ps1 -Film <cartella>
 param([string]$File, [string]$Film)
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type 'using System.Runtime.InteropServices; public class D { [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); }'

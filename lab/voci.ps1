@@ -1,4 +1,4 @@
-# La pagina della voce: la apre Ultron, crea una voce da una registrazione e riaccende Ultron con quella.
+﻿# La pagina della voce: la apre Ultron, crea una voce da una registrazione e riaccende Ultron con quella.
 Start-Process cmd -ArgumentList '/c call "Scegli la voce.cmd" <nul' -WindowStyle Hidden
 Start-Sleep 5
 $porta = (Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { (Get-Process -Id $_.OwningProcess).Name -eq 'ultron' -and $_.LocalAddress -eq '127.0.0.1' }).LocalPort
