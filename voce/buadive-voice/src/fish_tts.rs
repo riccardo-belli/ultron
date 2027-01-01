@@ -605,6 +605,10 @@ pub struct FishSpeaker {
 impl FishSpeaker {
     /// `guard.cancel_on_barge_in()` silences this voice from now on.
     pub fn new(guard: SpeechFeedbackGuard) -> Self {
+        // Solo nel laboratorio: al posto di Fish Audio risponde un server di prova su questa macchina.
+        if let Ok(finto) = std::env::var("ULTRON_FISH_DI_PROVA") {
+            return Self::with(guard, &finto, false, system_player());
+        }
         Self::with(guard, FISH_TTS_ENDPOINT, true, system_player())
     }
 

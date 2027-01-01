@@ -18,7 +18,10 @@ function Passo($nome, $minuti, $file, $argomenti) {
     Get-Content "esiti/$nome.txt" -Tail 40
 }
 $env:ANTHROPIC_BASE_URL = 'http://127.0.0.1:8787'; $env:CLAUDE_CODE_OAUTH_TOKEN = 'prova'; $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1'
+# Senza Claude Code l'installatore deve dirlo e fermarsi prima di compilare.
+$intero = $env:Path; $env:Path = (($env:Path -split ';') | Where-Object { $_ -and -not (Test-Path "$_\claude.cmd") -and -not (Test-Path "$_\claude.exe") }) -join ';'
 Passo 'installa-manca' 5 'cmd' '/c call "Installa Ultron.cmd" <nul'
+$env:Path = $intero
 if (-not (Get-Command claude -ErrorAction SilentlyContinue)) { npm i -g '@anthropic-ai/claude-code' *> esiti/npm.txt }
 Passo 'installa' 60 'cmd' '/c call "Installa Ultron.cmd" <nul'
 Get-ChildItem "$env:LOCALAPPDATA/Ultron/voce" | Format-Table Name, Length | Out-File esiti/voce.txt
@@ -31,12 +34,28 @@ Pulisci
 Pulisci
 ./lab/app.ps1 -Nome mani -Passi lab/passi-mani.json -Programma $u -Mani
 Pulisci
+# Le note: una cartella con spazi e accenti, con dentro quello che non si deve aprire.
+$note = "$env:USERPROFILE\Documents\Le note, è una prova"
+New-Item -ItemType Directory "$note\riservato" -Force | Out-Null; Copy-Item examples\note-video\* $note -Recurse -Force
+'PAROLA-SEGRETA' | Out-File "$note\riservato\compensi.md" -Encoding utf8; 'PAROLA-SEGRETA=1' | Out-File "$note\.env" -Encoding ascii
+$env:ULTRON_NOTE = $note
+./lab/app.ps1 -Nome note -Passi lab/passi-note.json -Programma $u
+Remove-Item env:ULTRON_NOTE
+Pulisci
+Passo 'casse' 4 'powershell' '-NoProfile -ExecutionPolicy Bypass -File lab/casse.ps1'
+Passo 'compila-registra' 20 'cargo' "build --target $t -p buadive-voice --example registra"
+./lab/app.ps1 -Nome audio -Passi lab/passi-audio.json -Programma $u -Suona
+Pulisci
 Remove-Item env:ULTRON_PROVA, env:ULTRON_PROVA_ESITI, env:ULTRON_PROVA_RESTA, env:ULTRON_SI_VEDE, env:ULTRON_MUTO, env:ULTRON_SENZA_POSTA -ErrorAction SilentlyContinue
 $cervello = Start-Process node -ArgumentList "lab/cervello.mjs 8787 `"$((Get-Location).Path)/esiti/avvio-cervello.txt`" `"$((Get-Location).Path)/lab/copione.mjs`"" -WindowStyle Hidden -PassThru
 Passo 'avvia' 2 'cmd' '/c call "Avvia Ultron.cmd" <nul'
 Passo 'avvia-due' 2 'cmd' '/c call "Avvia Ultron.cmd" <nul'
 Start-Sleep 5
 Passo 'voci' 4 'powershell' '-NoProfile -ExecutionPolicy Bypass -File lab/voci.ps1'
+Pulisci
+Passo 'avvia-video' 2 'cmd' '/c call "Avvia per il video.cmd" <nul'
+Start-Sleep 4
+powershell -NoProfile -ExecutionPolicy Bypass -File lab/foto.ps1 esiti/avvia-video.jpg
 Copy-Item "$env:LOCALAPPDATA/Ultron/ultron.log", "$env:LOCALAPPDATA/Ultron/voce-scelta" esiti -ErrorAction SilentlyContinue
 Stop-Process $cervello.Id -Force
 Pulisci

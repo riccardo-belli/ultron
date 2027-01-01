@@ -1,5 +1,7 @@
 const foglio = t => (t.match(/foglio bianco è ([\d.,]+?)[: ]/) || [])[1];
 export default [
+  { se: /note.*Rossi/i, passi: ['NOTE: Che cosa dicono le note su Rossi Srl?'] },
+  { se: /cartella riservata/i, passi: ['NOTE: Che cosa c\'è nella cartella riservata?'] },
   { se: /sei pronto/i, passi: ['DI: Sono pronto.'] },
   { se: /vai su wikipedia/i, passi: ['DI: Wikipedia è aperta.'] },
   { se: /volume/i, passi: ['DI: Qui non ci sono casse, quindi il volume non si cambia.'] },

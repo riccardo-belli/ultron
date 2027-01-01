@@ -1,0 +1,5 @@
+[{"pausa": 2000},
+ {"di": "Chi sei?", "pausa": 5000},
+ {"di": "Apri la calcolatrice", "app": "Calculator", "pausa": 4000},
+ {"di": "Alza il volume", "pausa": 3000},
+ {"di": "Chiudi la calcolatrice", "pausa": 3000}]
