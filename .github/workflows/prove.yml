@@ -1,0 +1,34 @@
+name: Prove
+on:
+  push:
+    branches: [main, windows]
+    paths-ignore: ['**.md']
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: prove-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  prove:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Compila
+        run: cargo build --locked -p ultron
+      - name: Prove
+        run: cargo test --locked -p ultron -p reflexdesk -p buadive-core -p buadive-voice -p buadive-providers

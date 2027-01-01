@@ -1,4 +1,5 @@
 //! Settings of the voice. Ultron fills them from the environment and keeps nothing on disk.
+use std::path::PathBuf;
 
 /// Free tier of Fish Audio.
 pub const FISH_MODEL_FREE: &str = "s3-pro-free";
@@ -63,6 +64,16 @@ pub struct VoiceConfig {
     pub idle_unload_secs: u64,
 }
 
+/// On a Mac speech runs on the GPU and these are few on purpose. On a PC it may have only the processor:
+/// half of the logical cores, which are about the real ones.
+fn threads() -> i32 {
+    if cfg!(windows) {
+        std::thread::available_parallelism().map_or(4, |cores| (cores.get() / 2).clamp(4, 8) as i32)
+    } else {
+        4
+    }
+}
+
 impl Default for VoiceConfig {
     fn default() -> Self {
         let file = |name: &str| crate::paths::app_dir().join("voce").join(name).to_string_lossy().into_owned();
@@ -77,7 +88,7 @@ impl Default for VoiceConfig {
             vad_model_path: file("silero_vad.onnx"),
             steer_word_stride: 3,
             vad_silence_ms: 600,
-            n_threads: 4,
+            n_threads: threads(),
             use_vulkan: false,
             contextual_correction: true,
             speaker_filter_enabled: false,
@@ -111,8 +122,11 @@ impl VoiceProfile {
 pub struct AppConfig {
     pub fish_api_key: String,
     pub fish_model: String,
+    /// An id of Fish Audio, or `campione:<name>` for a recording in `voice_samples_dir`.
     pub fish_voice_ultron: String,
     pub fish_voice_clone: String,
+    /// A folder for each voice made from a recording, `<data>/voci`.
+    pub voice_samples_dir: PathBuf,
     pub active_voice_profile: VoiceProfile,
     pub fish_tts_enabled: bool,
     pub voice: VoiceConfig,
@@ -125,6 +139,7 @@ impl Default for AppConfig {
             fish_model: FISH_MODEL_FREE.to_owned(),
             fish_voice_ultron: String::new(),
             fish_voice_clone: String::new(),
+            voice_samples_dir: crate::paths::app_dir().join("voci"),
             active_voice_profile: VoiceProfile::Ultron,
             fish_tts_enabled: true,
             voice: VoiceConfig::default(),
@@ -145,7 +160,7 @@ impl AppConfig {
         [FISH_MODEL_PRO, FISH_MODEL_DRAMA].into_iter().find(|id| *id == self.fish_model.trim()).unwrap_or(FISH_MODEL_FREE)
     }
 
-    /// Reference id of a voice profile. `None` uses the default voice of the model.
+    /// The voice chosen for a profile, as the user wrote it. `None` uses the default voice of the model.
     pub fn fish_voice_id(&self, profile: VoiceProfile) -> Option<&str> {
         let id = match profile {
             VoiceProfile::Ultron => &self.fish_voice_ultron,

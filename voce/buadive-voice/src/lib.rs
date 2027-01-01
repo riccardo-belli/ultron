@@ -2,10 +2,14 @@ pub mod capture;
 pub mod corrector;
 #[cfg(target_os = "macos")]
 mod echo;
+#[cfg(not(target_os = "macos"))]
+#[path = "echo_none.rs"]
+mod echo;
 pub mod ffi;
-#[cfg(target_os = "macos")]
 pub mod quit;
 pub mod fish_tts;
+mod output;
+pub mod samples;
 pub mod resampler;
 pub mod ring;
 pub mod silero;
@@ -23,6 +27,7 @@ pub use fish_tts::{
     change_loudness, estimated_usd, is_mp3, pieces, FishClip, FishSpeaker, FishUsageStats, SpeakOutcome, FISH_TTS_ENDPOINT,
     HARD_ITALIAN_SAMPLE,
 };
+pub use samples::{SampleVoiceInfo, VoiceChoice, sample_voices};
 pub use resampler::Resampler16k;
 pub use ring::{AudioRingBuffer, TimestampedFrame};
 pub use silero::{SileroVad, VadEngine};
