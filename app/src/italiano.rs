@@ -969,7 +969,16 @@ pub fn vuole_un_segno(testo: &str) -> bool {
     let mut parole = basso.split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty());
     let domanda = ["che ", "cosa", "come", "quant", "chi ", "perch", "dove", "qual", "quando", "in che", "a che", "con che", "posso", "si pu"].iter().any(|d| basso.trim_start().starts_with(d))
         || ["dove ", " come si ", " clicco", " devo ", "spiegami", "insegnami", "fammi vedere come"].iter().any(|d| basso.contains(d));
-    !domanda && parole.any(|p| VERBI.contains(&p))
+    // «Aggiungi un evento», «rifai la battuta»: con Blender davanti non parlano della scena.
+    const ALTROVE: &[&str] = &["battuta", "barzelletta", "storia", "ricerca", "ricerche", "domanda", "risposta", "appunto", "appunti", "post", "mail", "email", "messaggio", "evento", "appuntamento", "promemoria", "calendario", "cartella", "file", "ricordi", "memoria", "volume", "lista", "playlist", "preferiti", "carrello"];
+    !domanda && !basso.split(|c: char| !c.is_alphanumeric()).any(|p| ALTROVE.contains(&p)) && parole.any(|p| VERBI.contains(&p))
+}
+
+/// Chiede un disegno o un modello e dice in quale programma: «costruisci una casa in Blender».
+pub fn nomina_il_disegno(testo: &str) -> bool {
+    let basso = testo.to_lowercase();
+    ["blender", "paint"].iter().any(|p| basso.contains(p))
+        && basso.split(|c: char| !c.is_alphanumeric()).any(|p| ["disegn", "ridisegn", "costrui", "modell", "dipin"].iter().any(|v| p.starts_with(v)))
 }
 
 /// Quel passo, con il suo esito in coda, ha cambiato il foglio o la scena. Scegliere uno strumento,
