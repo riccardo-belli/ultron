@@ -48,6 +48,8 @@ struct LiveClaudeProcess {
     active_turn: Arc<Mutex<Option<ActiveClaudeTurn>>>,
     child: Arc<Mutex<Option<Family>>>,
     turns_sent: usize,
+    /// Which turn it was last used for.
+    turn: u64,
     last_system_prompt: String,
     clock: Arc<TurnClock>,
     assistant: bool,
@@ -218,6 +220,7 @@ impl LiveClaudeProcess {
             active_turn,
             child: Arc::new(Mutex::new(Some(child))),
             turns_sent: 0,
+            turn: 0,
             last_system_prompt: String::new(),
             clock,
             assistant,
@@ -259,6 +262,8 @@ pub struct WarmClaudeClient {
     /// The conversation lives in the process, which is killed when a turn is cancelled.
     /// Its replacement gets these turns.
     history: Mutex<Vec<PastTurn>>,
+    /// How many turns have started. Two can overlap, and the last one to start keeps the conversation.
+    started: std::sync::atomic::AtomicU64,
 }
 
 impl WarmClaudeClient {
@@ -276,6 +281,7 @@ impl WarmClaudeClient {
             active: Arc::new(Mutex::new(None)),
             standby: Arc::new(Mutex::new(None)),
             history: Mutex::new(Vec::new()),
+            started: Default::default(),
         })
     }
 
@@ -309,6 +315,7 @@ impl WarmClaudeClient {
             active: Arc::new(Mutex::new(None)),
             standby: Arc::new(Mutex::new(None)),
             history: Mutex::new(Vec::new()),
+            started: Default::default(),
         }
     }
 
@@ -340,7 +347,7 @@ impl WarmClaudeClient {
         let clean_model = req.model.trim();
 
         // Record the request before anything can cancel it.
-        let earlier = {
+        let (earlier, request) = {
             let mut history = self.history.lock().await;
             if req.new_session {
                 history.clear();
@@ -351,14 +358,16 @@ impl WarmClaudeClient {
             } else {
                 format!("[{} screenshot(s) attached]\n{}", req.images.len(), req.prompt)
             };
-            history.push((request, None));
+            history.push((request.clone(), None));
             if history.len() > MAX_CLAUDE_HISTORY_TURNS {
                 history.remove(0);
             }
-            earlier
+            (earlier, request)
         };
+        let turn = self.started.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
 
         let mut proc = self.take_or_spawn_active(clean_model, req.effort, req.new_session).await?;
+        proc.turn = turn;
 
         // Include full SYSTEM_PROMPT once on turn 1 (or if system_prompt switched mid-session),
         // then omit on follow-up turns so Claude reuses its persistent KV-cached conversation!
@@ -477,16 +486,20 @@ impl WarmClaudeClient {
             return Err(anyhow!("Claude error: {msg}"));
         }
 
-        if let Some(turn) = self.history.lock().await.last_mut() {
-            turn.1 = Some(text.clone());
+        if let Some(past) = self.history.lock().await.iter_mut().rev().find(|past| past.1.is_none() && past.0 == request) {
+            past.1 = Some(text.clone());
         }
         proc.turns_sent += 1;
         if include_sys {
             proc.last_system_prompt = req.system_prompt.clone();
         }
-        if proc.is_alive().await {
-            *self.active.lock().await = Some(proc);
+        let alive = proc.is_alive().await;
+        let mut active = self.active.lock().await;
+        if alive && active.as_ref().is_none_or(|other| other.turn < turn) {
+            *active = Some(proc);
+            drop(active);
         } else {
+            drop(active);
             proc.shutdown().await;
         }
 

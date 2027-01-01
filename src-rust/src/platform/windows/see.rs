@@ -329,7 +329,7 @@ pub(super) unsafe fn scan(win: &WindowInfo) -> Result<Frame> {
         }
     }
 }
-fn overlap(a: Rect, b: Rect) -> Option<Rect> {
+pub(super) fn overlap(a: Rect, b: Rect) -> Option<Rect> {
     let (x, y) = (a.x.max(b.x), a.y.max(b.y));
     let r = Rect { x, y, w: (a.x + a.w).min(b.x + b.w) - x, h: (a.y + a.h).min(b.y + b.h) - y };
     (a.valid() && r.valid()).then_some(r)
@@ -428,7 +428,7 @@ pub(super) unsafe fn monitor(m: HMONITOR) -> Option<(Rect, Rect)> {
     let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     (!m.is_invalid() && GetMonitorInfoW(m, &mut info).as_bool()).then(|| (rect(info.rcMonitor), rect(info.rcWork)))
 }
-unsafe fn monitors() -> Vec<HMONITOR> {
+pub(super) unsafe fn monitors() -> Vec<HMONITOR> {
     unsafe extern "system" fn keep(m: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> ::windows::core::BOOL {
         (*(data.0 as *mut Vec<HMONITOR>)).push(m);
         true.into()
