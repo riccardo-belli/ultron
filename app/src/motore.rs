@@ -564,8 +564,13 @@ impl Motore {
             platform::give_focus(&finestra);
             // Una mano che si allontana dal mouse in questo mezzo secondo non è un «fermati».
             platform::expect_moves(2.0);
-            // Esc chiude la schermata iniziale, Maiusc+F4 mette la console al posto della scena sotto il mouse.
-            batti(53, 0)?;
+            // Esc chiude la schermata iniziale. La prima volta in assoluto ce n'è più d'una, una sopra l'altra: un
+            // avviso sulla scheda video e la scelta di lingua e tasti. Senza niente da chiudere Esc non fa niente.
+            for _ in 0..3 {
+                batti(53, 0)?;
+                std::thread::sleep(Duration::from_millis(110));
+            }
+            // Maiusc+F4 mette la console al posto della scena sotto il mouse.
             batti(118, MAIUSCOLO)?;
             let mut prestito = None;
             let mut lancia = || -> Result<bool> {
