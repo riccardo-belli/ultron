@@ -158,6 +158,28 @@ pub fn crea(app: &AppHandle) -> Result<()> {
     Ok(())
 }
 
+/// La finestra della prima accensione, con la pagina che risponde a questa porta.
+pub fn prepara(app: &AppHandle, porta: u16) -> Result<()> {
+    let pagina: tauri::Url = format!("http://127.0.0.1:{porta}/avvio").parse()?;
+    let nostra = WebviewWindowBuilder::new(app, "prepara", WebviewUrl::External(pagina))
+        .title("Ultron")
+        .inner_size(1040.0, 656.0)
+        .min_inner_size(880.0, 624.0)
+        .center()
+        .theme(Some(tauri::Theme::Dark))
+        .background_color(tauri::window::Color(0x17, 0x18, 0x1b, 0xff))
+        .accept_first_mouse(true)
+        .background_throttling(BackgroundThrottlingPolicy::Disabled)
+        .on_navigation(move |url| url.host_str() == Some("127.0.0.1") && url.port() == Some(porta));
+    // La barra del titolo prende il colore della pagina e resta quella del sistema: si sposta e si chiude come le altre.
+    #[cfg(target_os = "macos")]
+    let nostra = nostra.title_bar_style(tauri::TitleBarStyle::Transparent).hidden_title(true);
+    let finestra = nostra.build()?;
+    sotto::come_le_altre();
+    finestra.set_focus()?;
+    Ok(())
+}
+
 pub fn mostra_barra(app: &AppHandle) {
     if let Some(barra) = app.get_webview_window("barra") {
         sotto::davanti(&barra);

@@ -61,7 +61,6 @@ if ($Video) {
 }
 if ($env:ULTRON_NOTE -match '^~[\\/]') { $env:ULTRON_NOTE = $env:USERPROFILE + $env:ULTRON_NOTE.Substring(1) }
 if ('0', 'no', 'false', 'off' -contains $env:ULTRON_SENZA_POSTA) { $env:ULTRON_SENZA_POSTA = $null }
-if (-not $env:FISH_AUDIO_API_KEY) { Write-Host 'Attenzione: in .env manca FISH_AUDIO_API_KEY, Ultron non può parlare.' }
 # La voce scelta nella pagina «Scegli la voce». Senza, vale quella scritta nell'app.
 if (-not $env:ULTRON_VOCE -and [IO.File]::Exists("$dati\voce-scelta")) {
   # La voce e poi il modello. Nel nome di una voce ci possono essere spazi: il modello è l'ultima parola.
@@ -74,6 +73,11 @@ if (-not $env:ULTRON_VOCE -and [IO.File]::Exists("$dati\voce-scelta")) {
 }
 # La pagina della voce riaccende Ultron nello stesso modo.
 [IO.File]::WriteAllText("$dati\avvio", "$avvio`n", $utf8)
+if (-not $env:FISH_AUDIO_API_KEY) {
+  [void](Start-Process -FilePath $app -ArgumentList '--prepara' -WorkingDirectory $radice -PassThru)
+  Saluta 'Manca la chiave di Fish Audio, senza cui Ultron non parla. Si mette nella finestra che si apre adesso.'
+  exit 0
+}
 
 # Il registro lo scrive Ultron da sé: così non resta legato a questa finestra.
 $ultron = Start-Process -FilePath $app -WorkingDirectory $radice -PassThru

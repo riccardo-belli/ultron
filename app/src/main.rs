@@ -235,9 +235,21 @@ fn main() {
         rete::servizio();
         return;
     }
-    if let Some(dove) = std::env::args().position(|a| a == voci::PAGINA) {
-        if let Err(e) = tauri::async_runtime::block_on(voci::servi(std::env::args().nth(dove + 1).and_then(|p| p.parse().ok()))) {
-            sistema::avviso(&format!("La pagina delle voci non si apre: {e:#}"));
+    if std::env::args().any(|a| a == voci::PERMESSI) {
+        println!("{}", voci::permessi());
+        return;
+    }
+    if let Some((dove, quale)) = std::env::args().enumerate().find(|(_, a)| a == voci::PAGINA || a == voci::PREPARA) {
+        let porta = std::env::args().nth(dove + 1).and_then(|p| p.parse().ok());
+        let esito = if quale == voci::PAGINA {
+            tauri::async_runtime::block_on(voci::servi(porta))
+        } else if porta.is_some() {
+            tauri::async_runtime::block_on(async { voci::rispondi(voci::porta(porta).await?, || {}).await })
+        } else {
+            prepara()
+        };
+        if let Err(e) = esito {
+            sistema::avviso(&format!("La pagina non si apre: {e:#}"));
         }
         return;
     }
@@ -297,10 +309,28 @@ fn main() {
             });
             Ok(())
         })
-        .run(tauri::generate_context!());
+        .run(contesto());
     if let Err(e) = esito {
         eprintln!("Ultron non parte: {e}");
     }
+}
+
+/// Le risorse dell'app si possono includere una volta sola.
+fn contesto() -> tauri::Context {
+    tauri::generate_context!()
+}
+
+/// La finestra della prima accensione. Chiudendola finisce, e Ultron acceso da lì resta acceso.
+fn prepara() -> Result<()> {
+    tauri::Builder::default().setup(|app| {
+        let ascolto = tauri::async_runtime::block_on(voci::porta(None))?;
+        let porta = ascolto.local_addr()?.port();
+        let app_ = app.handle().clone();
+        tauri::async_runtime::spawn(voci::rispondi(ascolto, move || app_.exit(0)));
+        finestre::prepara(app.handle(), porta)?;
+        Ok(())
+    }).run(contesto())?;
+    Ok(())
 }
 
 fn menu(app: &AppHandle, pronta: Pronta) -> Result<()> {

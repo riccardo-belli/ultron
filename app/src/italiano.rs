@@ -1139,6 +1139,105 @@ pub fn tono_di_voce(detto: &str) -> Option<i32> {
     }
 }
 
+/// La voce che l'utente vuole sentire.
+#[derive(Debug, Clone, PartialEq)]
+pub enum QualeVoce {
+    /// Quella fatta da una sua registrazione.
+    Mia,
+    /// Quella di Ultron.
+    Tua,
+    /// Quella che c'era prima di questa.
+    Prima,
+    Nome(String),
+}
+
+/// «Usa la mia voce», «torna alla voce di Enzo e dimmi che ore sono»: la voce chiesta e il resto della
+/// richiesta. Una parola che non c'entra, come in «cambia la voce del video», vuol dire che si parla d'altro.
+pub fn cambia_voce(detto: &str, nomi: &[String]) -> Option<(QualeVoce, Option<String>)> {
+    const INIZIO: &[&str] = &["ultron", "altron", "ok", "okay", "senti", "ehi", "hey", "allora", "ora", "adesso", "dai", "bene", "perfetto", "per", "favore", "mi", "ti", "puoi", "potresti", "riesci", "a", "e", "no", "si", "poi", "voglio", "vorrei", "che", "tu", "prova", "vai", "fammi"];
+    const CAMBIA: &[&str] = &["cambia", "cambiare", "cambi", "cambiati", "switcha", "switch", "switchare", "suiccia"];
+    const PARLA: &[&str] = &["parla", "parlare", "parlami", "parlarmi", "parli"];
+    const TORNA: &[&str] = &["torna", "tornare", "torni", "ritorna", "ritornare", "rimetti", "rimettere"];
+    const USA: &[&str] = &["usa", "usi", "usare", "metti", "mettere", "mettiti", "mettici", "passa", "passare", "passi", "rispondi", "rispondere", "rispondimi", "rispondermi", "attiva", "attivare", "ripristina", "ripristinare", "scegli", "prendi", "riprendi", "sentire"];
+    const NEGA: &[&str] = &["non", "smetti", "smettila", "basta", "togli", "leva"];
+    const LEGA: &[&str] = &["voce", "voci", "ora", "adesso", "subito", "a", "ad", "al", "alla", "con", "la", "l", "in", "di", "del", "della", "da", "un", "una", "nuovo", "ancora", "indietro", "pure", "usando", "quella", "come", "tu", "piu", "che", "avevamo", "avevi", "usavi", "usavamo", "c", "era",
+        "per", "favore", "piacere", "grazie", "ultron", "dai", "attimo", "po", "e", "ed", "poi"];
+    let verbo = |p: &str| [CAMBIA, PARLA, TORNA, USA].iter().any(|v| v.contains(&p));
+    // Le parole con il punto in cui cominciano, per ritrovare il resto della frase com'è stato detto.
+    let mut parole: Vec<(usize, String)> = Vec::new();
+    let mut aperta = None;
+    for (i, c) in detto.char_indices().chain([(detto.len(), ' ')]) {
+        match (aperta, c.is_alphanumeric()) {
+            (None, true) => aperta = Some(i),
+            (Some(da), false) => { parole.push((da, plain(&detto[da..i]))); aperta = None; }
+            _ => {}
+        }
+    }
+    let c_e = |quali: &[&str]| parole.iter().any(|(_, p)| quali.contains(&p.as_str()));
+    let mut i = parole.iter().position(|(_, p)| !INIZIO.contains(&p.as_str()))?;
+    let nega = NEGA.contains(&parole[i].1.as_str());
+    if nega {
+        i += 1;
+    } else if !verbo(&parole[i].1) {
+        return None;
+    }
+    let primo = parole.get(i)?.1.clone();
+    let (mut quale, mut resto, mut taglio): (Option<QualeVoce>, Option<String>, Option<usize>) = (None, None, None);
+    while i < parole.len() {
+        let (da, p) = (parole[i].0, parole[i].1.as_str());
+        // Dopo la voce, una virgola o una «e» possono cominciare un'altra richiesta.
+        if i > 0 && (quale.is_some() || CAMBIA.contains(&primo.as_str()) && parole[..i].iter().any(|(_, p)| p == "voce")) {
+            if ["e", "ed", "poi"].contains(&p) {
+                taglio = parole.get(i + 1).map(|(dopo, _)| *dopo);
+            } else if !["e", "ed", "poi"].contains(&parole[i - 1].1.as_str()) && detto[parole[i - 1].0..da].contains([',', '.', ';', ':', '!', '?']) {
+                taglio = Some(da);
+            }
+        }
+        let nome = nomi.iter().filter_map(|n| {
+            let suo = plain(n);
+            let lungo = suo.split(' ').count();
+            let sentito = parole.get(i..i + lungo)?.iter().map(|(_, p)| p.as_str()).collect::<Vec<_>>().join(" ");
+            let simile = likeness(&suo, &sentito);
+            // Un nome sentito male vale solo dove ci si aspetta un nome.
+            let atteso = i > 0 && ["di", "voce"].contains(&parole[i - 1].1.as_str());
+            (simile == 1.0 || simile >= 0.75 && atteso && !LEGA.contains(&p)).then_some((simile, lungo, n))
+        }).max_by(|a, b| (a.0, a.1).partial_cmp(&(b.0, b.1)).unwrap_or(std::cmp::Ordering::Equal));
+        let trovata = match p {
+            _ if nome.is_some() => nome.map(|(_, _, n)| QualeVoce::Nome(n.clone())),
+            "mia" => Some(QualeVoce::Mia),
+            "me" if c_e(PARLA) && c_e(&["come"]) => Some(QualeVoce::Mia),
+            "tua" => Some(QualeVoce::Tua),
+            "default" | "normale" | "solita" | "originale" | "standard" | "predefinita" | "sempre" | "partenza" | "fabbrica" | "base" => Some(QualeVoce::Tua),
+            "prima" | "precedente" | "vecchia" | "altra" => Some(QualeVoce::Prima),
+            _ => None,
+        };
+        match trovata {
+            // «La tua voce di prima» è sempre la sua.
+            Some(QualeVoce::Prima) if quale.is_some() => {}
+            Some(che) => { quale = Some(che); taglio = None; }
+            None if LEGA.contains(&p) || verbo(p) => {}
+            None => {
+                resto = Some(detto[taglio?..].trim().to_owned());
+                break;
+            }
+        }
+        i += nome.map_or(1, |(_, lungo, _)| lungo);
+    }
+    let prima_del_resto = &parole[..i];
+    let detta = prima_del_resto.iter().any(|(_, p)| ["voce", "voci"].contains(&p.as_str()));
+    let intesa = prima_del_resto.iter().any(|(_, p)| PARLA.contains(&p.as_str())) && prima_del_resto.iter().any(|(_, p)| p == "come")
+        || matches!(quale, Some(QualeVoce::Nome(_))) && (TORNA.contains(&primo.as_str()) || CAMBIA.contains(&primo.as_str()));
+    if !detta && !intesa {
+        return None;
+    }
+    match quale {
+        Some(QualeVoce::Mia | QualeVoce::Nome(_)) if nega => Some((QualeVoce::Tua, resto)),
+        _ if nega => None,
+        None if CAMBIA.contains(&primo.as_str()) => Some((QualeVoce::Prima, resto)),
+        quale => quale.map(|q| (q, resto)),
+    }
+}
+
 /// «Vai sui commenti e leggimi i primi tre»: quanti commenti servono.
 pub fn leggi_commenti(detto: &str) -> Option<usize> {
     let testo = plain(detto);
@@ -1886,6 +1985,35 @@ mod tests {
         }
         assert!(stessa_app(if cfg!(windows) { "Windows Terminal" } else { "Terminal" }, "terminale") && stessa_app("Google Chrome", "chrome") && stessa_app("Terminale", "terminale") && stessa_app("Finder", "finder") && !stessa_app("Finder", "chrome"));
         assert!(["Chiuditi, Ultron!", "Chiuditi", "Ok, puoi andare", "Ultron, spegniti"].iter().all(|d| si_chiude(d)) && ["Chiudi la finestra", "Vai su Google", "Vai", "Puoi andare su YouTube"].iter().all(|d| !si_chiude(d)));
+    }
+
+    #[test]
+    fn la_voce_si_cambia_parlando() {
+        use QualeVoce::{Mia, Nome, Prima, Tua};
+        let nomi: Vec<String> = ["Stefano", "Enzo", "Marco", "Anna Rossi"].map(String::from).to_vec();
+        let nome = |n: &str| Nome(n.to_owned());
+        for (detto, quale) in [
+            ("Usa la mia voce", Mia), ("Ultron, parla con la mia voce", Mia), ("Ok, passa alla mia voce.", Mia), ("Puoi usare la mia voce?", Mia), ("Switcha alla mia voce", Mia), ("Cambia voce, metti la mia", Mia), ("Parla come me", Mia), ("Voglio sentire la mia voce", Mia),
+            ("Cambia voce e usa la mia", Mia), ("Adesso rispondimi con la mia voce, per favore", Mia),
+            ("Torna alla tua voce", Tua), ("Rimetti la voce di default", Tua), ("Torna alla voce normale", Tua), ("Torna alla voce di default che avevamo prima", Tua), ("Torna alla tua voce di prima", Tua), ("Non usare più la mia voce", Tua), ("Basta con la mia voce", Tua), ("Usa la tua voce solita", Tua),
+            ("Torna alla voce di prima", Prima), ("Cambia voce", Prima), ("Cambia la voce", Prima), ("Metti l'altra voce", Prima), ("Torna a parlare come prima", Prima),
+            ("Usa la voce di Enzo", nome("Enzo")), ("Torna a Enzo", nome("Enzo")), ("Metti la voce Stefano", nome("Stefano")), ("Passa alla voce di Anna Rossi", nome("Anna Rossi")), ("Parla con la mia voce, quella di Marco", nome("Marco")), ("Usa la voce di Stefani", nome("Stefano")),
+            ("Cambia voce da Enzo a Marco", nome("Marco")),
+        ] {
+            assert_eq!(cambia_voce(detto, &nomi), Some((quale, None)), "{detto}");
+        }
+        for (detto, quale, resto) in [
+            ("Passa alla mia voce e dimmi che ore sono a Tokyo", Mia, "dimmi che ore sono a Tokyo"), ("Torna alla voce di Enzo, apri Chrome", nome("Enzo"), "apri Chrome"), ("Usa la mia voce e poi parla di calcio", Mia, "parla di calcio"),
+            ("Usa la tua voce. Che tempo fa a Roma?", Tua, "Che tempo fa a Roma?"), ("Cambia voce e apri Chrome", Prima, "apri Chrome"),
+        ] {
+            assert_eq!(cambia_voce(detto, &nomi), Some((quale, Some(resto.to_owned()))), "{detto}");
+        }
+        for detto in [
+            "Abbassa la voce", "Cambia la voce del video", "Registra la mia voce", "Usa la mia voce per leggere il testo", "Torna indietro", "Torna come prima", "Parla più piano", "Che voce hai?", "Passa a Marco", "Scrivi a Marco", "Rispondi a Marco", "Cambia scheda", "Metti la mia playlist",
+            "Cambia", "Non cambiare voce", "Parla di Enzo", "Apri la pagina della voce di Enzo", "Usa la voce", "Rispondi al commento di Marco", "Torna alla pagina di prima", "Metti la voce più bassa", "Parla con Marco", "", "Ok",
+        ] {
+            assert_eq!(cambia_voce(detto, &nomi), None, "{detto}");
+        }
     }
 
     #[test]

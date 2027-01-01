@@ -45,6 +45,20 @@ pub fn trasparente_al_mouse(finestra: &WebviewWindow, si: bool) {
     let _ = finestra.set_ignore_cursor_events(si);
 }
 
+/// Un programma lanciato dal Terminale non ha un'icona sua: gliela diamo qui.
+pub fn come_le_altre() {
+    let icona = include_bytes!("../../icons/icon.png");
+    unsafe {
+        let dati: *mut AnyObject = msg_send![objc2::class!(NSData), dataWithBytes: icona.as_ptr().cast::<std::ffi::c_void>(), length: icona.len()];
+        let immagine: *mut AnyObject = msg_send![objc2::class!(NSImage), alloc];
+        let immagine: *mut AnyObject = msg_send![immagine, initWithData: dati];
+        let app: *mut AnyObject = msg_send![objc2::class!(NSApplication), sharedApplication];
+        if !immagine.is_null() {
+            let _: () = msg_send![app, setApplicationIconImage: immagine];
+        }
+    }
+}
+
 fn sopra_tutto(finestra: &WebviewWindow, livello: isize) -> Result<()> {
     let ns = finestra.ns_window()?.cast::<AnyObject>();
     // Tutte le scrivanie, ferma quando cambiano, ammessa accanto allo schermo intero, fuori dal giro di Comando-`.

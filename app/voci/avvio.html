@@ -1,0 +1,494 @@
+<!doctype html>
+<html lang="it">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ultron, prima accensione</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --fondo: #17181b; --rialzo: #1f2124; --rialzo2: #26282c; --incavo: #0f1012; --bordo: rgb(236 237 239 / 9%);
+  --testo: #ecedef; --secondo: #a3a6ad; --terzo: #8a8d96; --accento: #ef4444; --male: #f59a9a;
+  --curva: cubic-bezier(.2, 0, 0, 1); --caratteri: -apple-system, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body { display: grid; grid-template-columns: minmax(312px, 5fr) minmax(0, 8fr); background: var(--fondo); color: var(--testo); font: 400 15px/24px var(--caratteri); cursor: default; user-select: none; -webkit-user-select: none; }
+[hidden] { display: none !important; }
+
+.lui { display: grid; grid-template-rows: 72px 288px; align-content: center; justify-items: center; padding: 0 16px 24px 32px; }
+#battuta { position: relative; align-self: end; max-width: 336px; padding: 10px 16px; border-radius: 12px; background: var(--rialzo2); text-align: center; text-wrap: balance; transition: opacity 160ms var(--curva), transform 160ms var(--curva); }
+#battuta::after { content: ""; position: absolute; left: 50%; bottom: -5px; width: 12px; height: 12px; margin-left: -6px; border-radius: 2px; background: inherit; transform: rotate(45deg); }
+#battuta.via { opacity: 0; transform: translateY(4px); }
+#iride { display: block; width: 288px; height: 288px; }
+
+.passo { display: flex; flex-direction: column; min-height: 0; padding: 40px 56px 40px 24px; }
+#strada { display: flex; gap: 6px; width: 312px; }
+#strada i { flex: 1; height: 4px; border-radius: 2px; background: var(--rialzo2); transition: background-color 200ms var(--curva); }
+#strada i.fatto { background: #6c7079; }
+#strada i.qui { background: var(--accento); }
+section { flex: 1; min-height: 0; padding-top: 32px; }
+section.entra > * { animation: entra 260ms var(--curva) backwards; }
+section.entra > :nth-child(2) { animation-delay: 30ms; }
+section.entra > :nth-child(n+3) { animation-delay: 60ms; }
+@keyframes entra { from { opacity: 0; transform: translateY(8px); } }
+h1 { font: 500 36px/44px -apple-system, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; letter-spacing: -.015em; text-wrap: balance; }
+h1:focus { outline: none; }
+.detto { max-width: 504px; margin-top: 12px; color: var(--secondo); text-wrap: pretty; }
+.nota { max-width: 504px; margin-top: 16px; font-size: 13px; line-height: 20px; color: var(--terzo); text-wrap: pretty; }
+
+button { font: 500 15px/24px var(--caratteri); border: 0; border-radius: 10px; color: var(--testo); background: var(--rialzo2); cursor: pointer; transition: background-color 120ms var(--curva), color 120ms var(--curva), box-shadow 120ms var(--curva), transform 120ms var(--curva); }
+button:hover { background: #313438; }
+button:active { transform: scale(.98); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--testo); outline-offset: 2px; }
+button:disabled { cursor: default; color: var(--terzo); background: var(--rialzo2); transform: none; }
+.collega { padding: 0; border-radius: 4px; background: none; color: var(--testo); font-size: 14px; text-decoration: underline; text-decoration-color: var(--terzo); text-underline-offset: 4px; }
+.collega:hover { background: none; text-decoration-color: currentColor; }
+footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+footer button { height: 44px; padding: 0 20px; }
+#indietro, #dopo { background: none; color: var(--secondo); }
+#indietro { margin-left: -20px; }
+#indietro:hover, #dopo:hover { color: var(--testo); }
+#avanti { min-width: 136px; color: #17181b; background: var(--testo); }
+#avanti:hover { background: #fff; }
+#avanti:disabled { color: var(--terzo); background: var(--rialzo2); }
+footer div { display: flex; gap: 4px; }
+
+ul { list-style: none; margin-top: 24px; padding: 0; }
+.serve li, .permessi li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 16px; min-height: 64px; border-top: 1px solid var(--bordo); }
+.serve li:last-child, .permessi li:last-child { border-bottom: 1px solid var(--bordo); }
+svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.serve svg, .permessi svg { color: var(--secondo); }
+b { display: block; font-weight: 500; line-height: 20px; }
+b + span { display: block; font-size: 13px; line-height: 20px; color: var(--secondo); }
+.permessi button { height: 36px; padding: 0 16px; font-size: 14px; }
+.dato { display: flex; align-items: center; gap: 8px; padding-right: 4px; font-size: 14px; color: var(--secondo); }
+.dato svg { color: var(--testo); }
+
+.chiave { margin-top: 24px; }
+.chiave .sopra { display: flex; align-items: baseline; justify-content: space-between; }
+label { font-weight: 500; }
+.campo { display: grid; grid-template-columns: minmax(0, 1fr) 112px; gap: 8px; margin-top: 8px; }
+.campo button { height: 48px; }
+input { min-width: 0; height: 48px; padding: 0 16px; border: 1px solid var(--bordo); border-radius: 10px; background: var(--incavo); color: var(--testo); font: inherit; -webkit-text-security: disc; user-select: text; -webkit-user-select: text; }
+input::placeholder { color: var(--terzo); }
+input:placeholder-shown { -webkit-text-security: none; }
+input:read-only { color: var(--secondo); }
+.esito { min-height: 24px; margin-top: 8px; font-size: 14px; color: var(--testo); }
+.esito.male { color: var(--male); }
+
+.scelte { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; max-width: 552px; margin-top: 24px; }
+.scelta { position: relative; display: grid; align-content: start; min-height: 104px; padding: 16px 40px 16px 16px; border-radius: 12px; background: var(--rialzo); text-align: left; box-shadow: inset 0 0 0 1px var(--bordo); }
+.scelta::after { content: ""; position: absolute; top: 20px; right: 16px; width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--terzo); }
+.scelta:hover { background: var(--rialzo2); }
+.scelta[aria-checked="true"] { background: var(--rialzo2); box-shadow: inset 0 0 0 1.5px var(--testo); }
+.scelta[aria-checked="true"]::after { background: var(--accento); box-shadow: none; }
+.scelta b + span { font-weight: 400; margin-top: 4px; }
+.voci { max-height: 264px; margin-right: -12px; padding: 2px 12px 2px 2px; margin-left: -2px; overflow-y: auto; }
+.voci .scelta { min-height: 72px; padding: 14px 40px 14px 16px; }
+.voci .scelta b + span { margin-top: 2px; }
+.voci .scelta.arriva { color: var(--secondo); }
+
+.sicuro { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center; gap: 16px; max-width: 552px; margin-top: 32px; padding: 16px 0; border-block: 1px solid var(--bordo); }
+.sicuro b { cursor: pointer; }
+#chiede { position: relative; width: 44px; height: 26px; border-radius: 13px; }
+#chiede::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--secondo); transition: transform 160ms var(--curva), background-color 160ms var(--curva); }
+#chiede[aria-checked="true"] { background: var(--testo); }
+#chiede[aria-checked="true"]::after { background: #17181b; transform: translateX(18px); }
+#chiede:active { transform: none; }
+.tasti { display: flex; align-items: center; gap: 8px; margin-top: 32px; }
+kbd { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 12px; background: var(--rialzo2); box-shadow: inset 0 1px 0 rgb(255 255 255 / 8%), 0 2px 0 #0b0c0d; font: 500 22px/1 ui-monospace, "SF Mono", Consolas, monospace; }
+.tasti span { margin-left: 12px; font-size: 13px; line-height: 20px; color: var(--secondo); }
+.prova li { padding: 14px 0; border-top: 1px solid var(--bordo); font-size: 17px; }
+.prova li:last-child { border-bottom: 1px solid var(--bordo); }
+
+@media (max-width: 860px) {
+  body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); overflow: auto; }
+  .lui { grid-template-columns: 96px minmax(0, 1fr); grid-template-rows: auto; align-items: center; justify-items: start; gap: 16px; padding: 24px 24px 0; }
+  #iride { order: -1; width: 96px; height: 96px; }
+  #battuta { align-self: center; }
+  #battuta::after { left: 0; bottom: 50%; margin: 0 0 -6px -5px; }
+  .passo { padding: 24px; }
+}
+@media (prefers-reduced-motion: reduce) { *, section.entra > * { animation: none !important; transition: none !important; } button:active { transform: none; } }
+</style>
+<div class="lui">
+  <p id="battuta" role="status"></p>
+  <canvas id="iride" width="576" height="576" aria-hidden="true"></canvas>
+</div>
+<div class="passo">
+  <div id="strada" role="progressbar" aria-label="A che punto sei" aria-valuemin="1"></div>
+  <section id="qui"></section>
+  <footer>
+    <button type="button" id="indietro">Indietro</button>
+    <div><button type="button" id="dopo" hidden>Più tardi</button><button type="button" id="avanti">Continua</button></div>
+  </footer>
+</div>
+
+<template id="m-ciao">
+  <h1 tabindex="-1">Ciao, sono Ultron</h1>
+  <p class="detto">Tu mi parli e io uso il computer: apro, clicco, scrivo e ti rispondo a voce. Per cominciare mi servono tre cose.</p>
+  <ul class="serve">
+    <li><svg viewBox="0 0 18 18"><path d="M8.5 3.5 5.25 6.25H2.75v5.5h2.5L8.5 14.5zM11.5 6.75a3.2 3.2 0 0 1 0 4.5M13.5 4.75a6 6 0 0 1 0 8.5"/></svg><div><b>Una voce</b><span>Con una chiave di Fish Audio</span></div></li>
+    <li><svg viewBox="0 0 18 18"><path d="m4 3.5 4 10.5 1.75-4.5L14.25 7.75z"/></svg><div><b>I riflessi</b><span>Con Claude, che hai già, oppure con Gemini</span></div></li>
+    <li><svg viewBox="0 0 18 18"><path d="M1.75 9S4.5 4 9 4s7.25 5 7.25 5S13.5 14 9 14 1.75 9 1.75 9z"/><circle cx="9" cy="9" r="2.25"/></svg><div><b>I permessi</b><span id="quali"></span></div></li>
+  </ul>
+</template>
+<template id="m-voce">
+  <h1 tabindex="-1">Dammi una voce</h1>
+  <p class="detto">La mia viene da Fish Audio. Crea una chiave sul loro sito, copiala e incollala qui.</p>
+  <form class="chiave" data-quale="fish">
+    <div class="sopra"><label for="fish">Chiave di Fish Audio</label><button type="button" class="collega">Crea la chiave</button></div>
+    <div class="campo"><input id="fish" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Incolla qui la chiave"><button type="submit">Salva</button></div>
+    <p class="esito" role="status"></p>
+  </form>
+  <p class="nota">Sul conto serve un po' di credito. La chiave resta in un file su questo computer, a Fish Audio vanno solo le frasi che dico ad alta voce.</p>
+</template>
+<template id="m-timbro">
+  <h1 tabindex="-1">Come devo suonare?</h1>
+  <p class="detto">Premi una voce per sentirla. Quella accesa è la mia.</p>
+  <div class="scelte voci" role="radiogroup" aria-label="Voci"></div>
+  <p class="nota">La cambi quando vuoi a voce. Da «Scegli la voce» puoi darmi anche la tua.</p>
+</template>
+<template id="m-riflessi">
+  <h1 tabindex="-1">Scegli i miei riflessi</h1>
+  <p class="detto">Claude capisce che cosa vuoi e ti risponde. Il punto dove cliccare lo può scegliere lui oppure Gemini.</p>
+  <div class="scelte" role="radiogroup" aria-label="Chi sceglie dove cliccare">
+    <button type="button" class="scelta" role="radio" data-chi="claude"><b>Claude</b><span>Fa tutto lui, con il tuo account. Non serve altro.</span></button>
+    <button type="button" class="scelta" role="radio" data-chi="google"><b>Claude e Gemini</b><span>I clic li sceglie Decision 2 di Google e arrivano prima.</span></button>
+  </div>
+  <form class="chiave" data-quale="google" hidden>
+    <div class="sopra"><label for="google">Chiave di Gemini</label><button type="button" class="collega">Crea la chiave</button></div>
+    <div class="campo"><input id="google" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Incolla qui la chiave"><button type="submit">Salva</button></div>
+    <p class="esito" role="status"></p>
+    <p class="nota" style="margin-top:8px">A Google vanno la richiesta e i testi della finestra davanti, senza immagini.</p>
+  </form>
+</template>
+<template id="m-permessi">
+  <h1 tabindex="-1">Fammi vedere e cliccare</h1>
+  <p class="detto">macOS dà i permessi al Terminale, perché è lui che mi accende. Accendi l'interruttore accanto a Terminale e torna qui. Se ti propone di chiuderlo scegli «Più tardi».</p>
+  <ul class="permessi">
+    <li data-quale="microphone"><svg viewBox="0 0 18 18"><rect x="6.5" y="2" width="5" height="8.5" rx="2.5"/><path d="M3.75 8.5a5.25 5.25 0 0 0 10.5 0M9 13.75V16"/></svg><div><b>Sentirti</b><span>Microfono</span></div></li>
+    <li data-quale="capture"><svg viewBox="0 0 18 18"><path d="M1.75 9S4.5 4 9 4s7.25 5 7.25 5S13.5 14 9 14 1.75 9 1.75 9z"/><circle cx="9" cy="9" r="2.25"/></svg><div><b>Vedere lo schermo</b><span>Registrazione schermo</span></div></li>
+    <li data-quale="accessibility"><svg viewBox="0 0 18 18"><path d="m4 3.5 4 10.5 1.75-4.5L14.25 7.75z"/></svg><div><b>Cliccare e scrivere</b><span>Accessibilità</span></div></li>
+    <li data-quale="monitor"><svg viewBox="0 0 18 18"><rect x="2" y="4.5" width="14" height="9" rx="2"/><path d="M5 7.5h.01M8 7.5h.01M11 7.5h.01M13 7.5h.01M6 10.5h6"/></svg><div><b>Accorgermi quando mi chiami</b><span>Monitoraggio input</span></div></li>
+  </ul>
+</template>
+<template id="m-microfono">
+  <h1 tabindex="-1">Fammi sentire</h1>
+  <p class="detto">Nelle impostazioni del microfono devono essere accesi l'accesso al microfono e «Consenti alle app desktop di accedere al microfono». Di solito lo sono già.</p>
+  <ul class="permessi">
+    <li data-quale="microphone"><svg viewBox="0 0 18 18"><rect x="6.5" y="2" width="5" height="8.5" rx="2.5"/><path d="M3.75 8.5a5.25 5.25 0 0 0 10.5 0M9 13.75V16"/></svg><div><b>Microfono</b><span>Privacy e sicurezza</span></div></li>
+  </ul>
+</template>
+<template id="m-accendi">
+  <h1 tabindex="-1">Mi chiami così</h1>
+  <p class="detto">Premi due volte questo tasto e parla. Altre due volte e smetto di ascoltare.</p>
+  <div class="tasti"><kbd>\</kbd><kbd>\</kbd><span>Sulla tastiera italiana<br>è il primo in alto a sinistra</span></div>
+  <div class="sicuro"><div><b id="chiedi-prima">Chiedi prima dei passi delicati</b><span>Comprare, mandare, pubblicare, eliminare. Se è spento non chiedo.</span></div><button type="button" id="chiede" role="switch" aria-labelledby="chiedi-prima"></button></div>
+  <p class="esito" role="status" style="margin-top:16px"></p>
+</template>
+<template id="m-eccomi">
+  <h1 tabindex="-1">Eccomi, sono acceso</h1>
+  <p class="detto" id="dove"></p>
+  <ul class="prova"><li>«Che ore sono a Tokyo?»</li><li>«Apri YouTube e cerca Fish Audio»</li><li>«Disegnami una casa»</li></ul>
+</template>
+<script>
+const $ = (id) => document.getElementById(id);
+const PASSI = ['ciao', 'voce', 'timbro', 'riflessi', 'permessi', 'accendi'];
+const SPUNTA = '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="m3.5 9.5 3.5 3.5 7.5-8"/></svg>';
+const messe = { fish: false, google: false }, dati = {};
+let passo = 0, mac = true, acceso = false, lavora = false, chi = 'claude', guarda = 0;
+
+async function chiedi(via, opzioni) {
+  const risposta = await fetch(via, opzioni).catch(() => { throw new Error('Ho perso il filo. Chiudi e riapri «Prepara Ultron».'); });
+  if (!risposta.ok) throw new Error((await risposta.json().catch(() => ({}))).errore || 'Qualcosa non ha funzionato. Riprova fra un momento.');
+  return risposta;
+}
+const manda = (via, corpo) => chiedi(via, { method: 'POST', body: corpo }).then((r) => r.json());
+
+// ---- Ultron commenta.
+let cambio = 0;
+function dice(testo) {
+  const b = $('battuta');
+  if (b.textContent === testo) return;
+  clearTimeout(cambio);
+  b.classList.add('via');
+  cambio = setTimeout(() => { b.textContent = testo; b.classList.remove('via'); }, b.textContent ? 160 : 0);
+}
+
+// ---- La voce: mentre suona, l'iride la segue.
+let suono = null, contesto = null, orecchio = null, campioni = null;
+const registrazioni = {};
+async function prendi(via) {
+  registrazioni[via] ??= chiedi(via).then((r) => r.blob()).then((b) => URL.createObjectURL(b));
+  registrazioni[via].catch(() => delete registrazioni[via]);
+  return registrazioni[via];
+}
+function zitto() { suono?.pause(); suono = null; }
+async function parla(via) {
+  const indirizzo = await prendi(via);
+  zitto();
+  suono = new Audio(indirizzo);
+  contesto ??= new AudioContext();
+  contesto.resume();
+  orecchio = contesto.createAnalyser();
+  orecchio.fftSize = 512;
+  campioni = new Float32Array(orecchio.fftSize);
+  contesto.createMediaElementSource(suono).connect(orecchio).connect(contesto.destination);
+  const questo = suono;
+  suono.addEventListener('ended', () => { if (suono === questo) suono = null; });
+  await suono.play();
+}
+function volume() {
+  if (!suono || suono.paused) return 0;
+  orecchio.getFloatTimeDomainData(campioni);
+  let somma = 0;
+  for (const c of campioni) somma += c * c;
+  return Math.min(1, Math.sqrt(somma / campioni.length) * 5);
+}
+
+// ---- I passi.
+function bottoni() {
+  const nome = PASSI[passo], tutti = Object.values(dati.permessi || {}).every(Boolean);
+  const pronto = { ciao: true, voce: messe.fish, timbro: true, riflessi: chi === 'claude' || messe.google, permessi: !mac || !!dati.permessi && tutti, accendi: !lavora }[nome];
+  $('avanti').disabled = !pronto;
+  $('avanti').textContent = nome === 'ciao' ? 'Cominciamo' : nome !== 'accendi' ? 'Continua' : acceso && dati.appena ? 'Chiudi' : lavora ? 'Mi accendo' : acceso ? 'Riaccendimi' : 'Accendimi';
+  $('indietro').style.visibility = passo && !lavora && !dati.appena ? 'visible' : 'hidden';
+  $('dopo').hidden = !(nome === 'permessi' && mac && dati.permessi && !tutti);
+}
+
+function mostra(modello) {
+  const qui = $('qui');
+  qui.replaceChildren($(`m-${modello}`).content.cloneNode(true));
+  qui.classList.remove('entra');
+  void qui.offsetWidth;
+  qui.classList.add('entra');
+  return qui;
+}
+
+function vai(quale) {
+  passo = quale;
+  zitto();
+  clearInterval(guarda);
+  const nome = PASSI[passo], qui = mostra(nome === 'permessi' && !mac ? 'microfono' : nome);
+  $('strada').replaceChildren(...PASSI.map((_, i) => Object.assign(document.createElement('i'), { className: i < passo ? 'fatto' : i === passo ? 'qui' : '' })));
+  $('strada').setAttribute('aria-valuemax', PASSI.length);
+  $('strada').setAttribute('aria-valuenow', passo + 1);
+  ({ ciao, voce, timbro, riflessi, permessi, accendi })[nome](qui);
+  bottoni();
+  if (!qui.contains(document.activeElement)) qui.querySelector('h1').focus({ preventScroll: true });
+}
+
+function ciao(qui) {
+  qui.querySelector('#quali').textContent = mac ? 'Per sentirti, vedere lo schermo e cliccare' : 'Per sentirti';
+  dice('Era ora.');
+}
+
+// Una chiave si controlla appena incollata. Salvata, non torna mai nella pagina: al suo posto restano i puntini.
+function modulo(form, fatta) {
+  const quale = form.dataset.quale, campo = form.querySelector('input'), manda_la = form.querySelector('.campo button'), esito = form.querySelector('.esito');
+  if (!CSS.supports('-webkit-text-security', 'disc')) campo.type = 'password';
+  const segna = (si) => { messe[quale] = si; campo.readOnly = si; campo.value = si ? 'x'.repeat(32) : ''; manda_la.textContent = si ? 'Cambia' : 'Salva'; bottoni(); };
+  const scrivi = (testo, male) => { esito.textContent = testo; esito.classList.toggle('male', !!male); };
+  form.querySelector('.collega').addEventListener('click', () => manda(`/apri/${quale}`).catch((e) => scrivi(e.message, true)));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (messe[quale]) { segna(false); scrivi(''); return campo.focus(); }
+    const chiave = campo.value.trim();
+    if (!chiave || manda_la.disabled) return campo.focus();
+    manda_la.disabled = campo.readOnly = true;
+    manda_la.textContent = 'Controllo';
+    scrivi('');
+    try {
+      const { credito } = await manda(`/chiavi/${quale}`, chiave);
+      segna(true);
+      scrivi(credito ? 'Funziona' : quale === 'fish' ? 'La chiave è giusta ma il conto è vuoto. Ricaricalo e parlo.' : 'La chiave è giusta ma il conto è vuoto. Finché non lo ricarichi sceglie Claude.', !credito);
+      fatta(credito);
+    } catch (errore) {
+      campo.readOnly = false;
+      manda_la.textContent = 'Salva';
+      scrivi(errore.message, true);
+      dice('Questa non va.');
+      campo.select();
+    }
+    manda_la.disabled = false;
+  });
+  campo.addEventListener('paste', () => setTimeout(() => form.requestSubmit()));
+  segna(messe[quale]);
+  if (!messe[quale] && !form.hidden) campo.focus({ preventScroll: true });
+}
+
+function voce(qui) {
+  dice(messe.fish ? 'La voce ce l\'ho già.' : 'Per adesso sono muto.');
+  modulo(qui.querySelector('form'), async (credito) => {
+    if (!credito) return dice('Ci siamo quasi.');
+    // Le prime parole che dice, con la chiave appena data.
+    await parla('/saluto').then(() => dice('Oh. Adesso sì che mi senti.'), () => dice('Adesso ho una voce.'));
+  });
+}
+
+async function timbro(qui) {
+  dice('Pensaci bene, poi mi senti tutto il giorno.');
+  const elenco = qui.querySelector('.voci');
+  try {
+    const { voci, adesso } = await (await chiedi('/voci')).json();
+    const righe = voci.filter((v) => !v.rotta).map((v) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'scelta';
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', String(v.scelta === adesso.scelta));
+      b.append(Object.assign(document.createElement('b'), { textContent: v.nome }), Object.assign(document.createElement('span'), { textContent: v.tipo }));
+      b.addEventListener('click', async () => {
+        righe.forEach((r) => r.setAttribute('aria-checked', String(r === b)));
+        b.classList.add('arriva');
+        const tipo = b.lastChild;
+        tipo.textContent = 'Arriva';
+        try {
+          await manda('/tieni', `s3-pro ${v.scelta}`);
+          const suona = prendi(`/audio/s3-pro/${encodeURIComponent(v.scelta)}`);
+          await suona;
+          // Intanto può averne premuta un'altra.
+          if (b.getAttribute('aria-checked') === 'true' && PASSI[passo] === 'timbro') { await parla(`/audio/s3-pro/${encodeURIComponent(v.scelta)}`); dice(`Questo sono io con la voce di ${v.nome}.`); }
+        } catch (errore) { dice(errore.message); }
+        b.classList.remove('arriva');
+        tipo.textContent = v.tipo;
+      });
+      return b;
+    });
+    elenco.replaceChildren(...righe);
+  } catch (errore) { dice(errore.message); }
+}
+
+function riflessi(qui) {
+  const form = qui.querySelector('form'), carte = [...qui.querySelectorAll('.scelta')];
+  if (messe.google) chi = 'google';
+  const segna = () => { carte.forEach((c) => c.setAttribute('aria-checked', String(c.dataset.chi === chi))); form.hidden = chi !== 'google'; bottoni(); };
+  const commenta = () => dice(chi === 'claude' ? 'Claude pensa, io clicco.' : messe.google ? 'Riflessi pronti.' : 'Così arrivo prima.');
+  carte.forEach((c) => c.addEventListener('click', () => { chi = c.dataset.chi; segna(); commenta(); if (chi === 'google' && !messe.google) form.querySelector('input').focus(); }));
+  segna();
+  modulo(form, (credito) => dice(credito ? 'Riflessi pronti.' : 'Ci siamo quasi.'));
+  commenta();
+}
+
+function permessi(qui) {
+  const righe = [...qui.querySelectorAll('li')];
+  righe.forEach((li) => {
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: mac ? 'Dai il permesso' : 'Apri' });
+    b.addEventListener('click', () => manda(`/permessi/${li.dataset.quale}`).catch((e) => dice(e.message)));
+    li.append(b);
+  });
+  if (!mac) return dice('Le orecchie sono importanti.');
+  dice('Mi servono occhi, orecchie e mani.');
+  let prima = -1;
+  const leggi = async () => {
+    const letti = await chiedi('/permessi').then((r) => r.json()).catch(() => null);
+    if (!letti || PASSI[passo] !== 'permessi') return;
+    dati.permessi = letti;
+    righe.forEach((li) => {
+      if (letti[li.dataset.quale] === !!li.querySelector('.dato')) return;
+      const ora = letti[li.dataset.quale];
+      li.lastElementChild.remove();
+      if (ora) li.insertAdjacentHTML('beforeend', `<span class="dato">${SPUNTA}Dato</span>`);
+      else li.append(Object.assign(document.createElement('button'), { type: 'button', textContent: 'Dai il permesso', onclick: () => manda(`/permessi/${li.dataset.quale}`) }));
+    });
+    const quanti = Object.values(letti).filter(Boolean).length;
+    if (quanti !== prima) dice(quanti === righe.length ? 'Ci vedo benissimo.' : quanti > prima && prima >= 0 ? `Ne mancano ${righe.length - quanti}.`.replace('Ne mancano 1.', 'Ne manca uno.') : 'Mi servono occhi, orecchie e mani.');
+    prima = quanti;
+    bottoni();
+  };
+  leggi();
+  guarda = setInterval(leggi, 1500);
+}
+
+function accendi(qui) {
+  dati.appena = false;
+  dice('Quando vuoi.');
+  const leva = qui.querySelector('#chiede');
+  const segna = () => leva.setAttribute('aria-checked', String(!!dati.chiede));
+  const gira = async () => {
+    dati.chiede = !dati.chiede; segna();
+    try { await manda('/chiede', dati.chiede ? 'si' : 'no'); dice(dati.chiede ? 'Va bene, prima chiedo.' : 'Mi piace la fiducia.'); }
+    catch (errore) { dati.chiede = !dati.chiede; segna(); dice(errore.message); }
+  };
+  leva.addEventListener('click', gira);
+  qui.querySelector('#chiedi-prima').addEventListener('click', gira);
+  segna();
+}
+
+async function accenditi() {
+  const esito = $('qui').querySelector('.esito');
+  lavora = true; bottoni();
+  dice('Un attimo, mi stiracchio.');
+  esito.textContent = ''; esito.classList.remove('male');
+  try {
+    acceso = (await manda('/accendi')).acceso;
+    if (!acceso) throw new Error('Non sono partito. Prova da «Avvia Ultron»: lì c\'è scritto il motivo.');
+    dati.appena = true;
+    const qui = mostra('eccomi');
+    qui.querySelector('#dove').textContent = `${mac ? 'Sto in alto, sotto la telecamera.' : 'Sto in alto, al centro dello schermo.'} Premi \\ due volte e prova a dirmi:`;
+    $('strada').querySelectorAll('i').forEach((i) => { i.className = 'qui'; });
+    dice('Allora, che si fa?');
+  } catch (errore) { esito.textContent = errore.message; esito.classList.add('male'); dice('Strano.'); }
+  lavora = false; bottoni();
+}
+
+$('indietro').addEventListener('click', () => vai(passo - 1));
+$('dopo').addEventListener('click', () => vai(passo + 1));
+$('avanti').addEventListener('click', () => {
+  if (PASSI[passo] !== 'accendi') return vai(passo + 1);
+  if (dati.appena) return chiudi();
+  accenditi();
+});
+// La finestra si chiude da qui. Nel browser resta aperta e basta.
+function chiudi() { manda('/chiudi').catch(() => {}); }
+addEventListener('keydown', (e) => { if (e.key === 'Enter' && ['H1', 'BODY'].includes(document.activeElement.tagName) && !$('avanti').disabled) $('avanti').click(); });
+
+// ---- L'iride: quasi chiusa all'inizio, si apre a ogni passo, segue la voce e si accende con Ultron.
+const calmo = matchMedia('(prefers-reduced-motion: reduce)');
+const tela = $('iride'), ctx = tela.getContext('2d'), RAGGI = 72;
+const dentro = new Float32Array(RAGGI).fill(6), fuori = new Float32Array(RAGGI).fill(7), forza = new Float32Array(RAGGI).fill(.2);
+let prima = performance.now(), liscio = 0, rosso = 0, giro = 0;
+function meta(i, t) {
+  const a = i / RAGGI * Math.PI * 2;
+  if (liscio > .02) return [9 - liscio, 13 + liscio * 10 * (.55 + .45 * Math.sin(a * 5 + t * 6)), .55 + liscio * .45];
+  if (lavora) { const onda = (Math.cos(a - t * 4.5) + 1) / 2; return [9, 12 + onda * 9, .2 + onda * .8]; }
+  if (dati.appena) return [9, 19 + 2.5 * Math.sin(a * 5 + t * 1.6), .95];
+  const aperta = passo / (PASSI.length - 1), viva = messe.fish ? 1 : 0;
+  return [6 + aperta * 3, 9 + aperta * 8 + viva * .6 * Math.sin(a * 3 + t * 1.2), i % 3 === 0 || messe.fish ? .45 + aperta * .4 : .22];
+}
+function disegna(ora) {
+  const dt = Math.min(.05, (ora - prima) / 1000), passetto = Math.min(1, dt * 9), t = calmo.matches ? 0 : ora / 1000;
+  prima = ora;
+  liscio += (volume() - liscio) * Math.min(1, dt * 16);
+  rosso += ((liscio > .02 || lavora || dati.appena ? 1 : 0) - rosso) * Math.min(1, dt * 6);
+  if (!calmo.matches) giro += dt * (lavora ? 1.2 : .05);
+  const misto = (da, a) => Math.round(da + (a - da) * rosso);
+  ctx.setTransform(tela.width / 56, 0, 0, tela.height / 56, tela.width / 2, tela.height / 2);
+  ctx.clearRect(-28, -28, 56, 56);
+  ctx.lineWidth = .62;
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = `rgb(${misto(195, 239)} ${misto(198, 68)} ${misto(205, 68)})`;
+  for (let i = 0; i < RAGGI; i++) {
+    const [d, f, o] = meta(i, t);
+    dentro[i] += (d - dentro[i]) * passetto;
+    fuori[i] += (f - fuori[i]) * passetto;
+    forza[i] += (o - forza[i]) * passetto;
+    const a = i / RAGGI * Math.PI * 2 + giro - Math.PI / 2, x = Math.cos(a), y = Math.sin(a);
+    ctx.globalAlpha = forza[i];
+    ctx.beginPath();
+    ctx.moveTo(x * dentro[i], y * dentro[i]);
+    ctx.lineTo(x * fuori[i], y * fuori[i]);
+    ctx.stroke();
+  }
+  requestAnimationFrame(disegna);
+}
+requestAnimationFrame(disegna);
+
+chiedi('/chiavi').then((r) => r.json()).then((c) => {
+  ({ mac, acceso } = c);
+  dati.chiede = c.chiede;
+  Object.assign(messe, { fish: c.fish, google: c.google });
+  vai(0);
+}).catch((errore) => { vai(0); dice(errore.message); });
+</script>
+</html>

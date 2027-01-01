@@ -17,7 +17,6 @@ for nome in FISH_AUDIO_API_KEY GEMINI_API_KEY ULTRON_NOTE ULTRON_POSTA ULTRON_CA
 done
 [[ $ULTRON_NOTE == '~/'* ]] && ULTRON_NOTE="$HOME/${ULTRON_NOTE#\~/}"
 case ${ULTRON_SENZA_POSTA:l} in (''|0|no|false|off) unset ULTRON_SENZA_POSTA ;; esac
-[[ -n $FISH_AUDIO_API_KEY ]] || print "Attenzione: in .env manca FISH_AUDIO_API_KEY, Ultron non può parlare."
 mkdir -p "$dati"
 # La voce scelta nella pagina «Scegli la voce». Senza, vale quella scritta nell'app.
 if [[ -z $ULTRON_VOCE && -r "$dati/voce-scelta" ]]; then
@@ -31,6 +30,10 @@ if lsof -t "$dati/aperto" >/dev/null 2>&1; then
 fi
 # La pagina della voce riaccende Ultron nello stesso modo.
 print -r -- "${ULTRON_AVVIO:-Avvia Ultron.command}" > "$dati/avvio"
+if [[ -z $FISH_AUDIO_API_KEY ]]; then
+  print "Manca la chiave di Fish Audio, senza cui Ultron non parla."
+  exec zsh "Prepara Ultron.command"
+fi
 # In coda, così «cancella la storia» può svuotare il registro anche mentre Ultron ci scrive.
 : > "$dati/ultron.log"
 nohup "$app" >> "$dati/ultron.log" 2>&1 &!

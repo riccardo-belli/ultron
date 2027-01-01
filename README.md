@@ -13,7 +13,7 @@ Il codice è tutto qui ed è gratis, con licenza MIT.
 >
 > Questi passi li riconosce dal nome del pulsante: paga, invia, elimina, pubblica, consenti, installa e simili, più Invio nelle chat e i comandi nel Terminale. Prima di farne uno Claude guarda le tue ultime tre richieste e, se non l'hai chiesto tu, Ultron si ferma. È un controllo fatto da un modello e può sbagliare. Un pulsante con un nome insolito può sfuggire.
 >
-> Se preferisci dire «sì» ogni volta, scrivi `ULTRON_CHIEDE=1` nel file `.env`. Ti consiglio di cominciare così.
+> Se preferisci dire «sì» ogni volta, accendi «Chiedi prima dei passi delicati» nella finestra della prima accensione, oppure scrivi `ULTRON_CHIEDE=1` nel file `.env`. Ti consiglio di cominciare così.
 >
 > Finché il microfono è acceso Ultron ascolta chiunque parli lì vicino, anche la voce di un video. Spegnilo quando non ti serve.
 
@@ -37,7 +37,35 @@ Facoltativi:
 - Gmail o Zoho Mail e Google Calendar collegati al tuo account su [claude.ai](https://claude.ai/settings/connectors), per le mail e gli impegni;
 - Blender per i modelli. Per i disegni Paintbrush su Mac e Paint su Windows.
 
-## Installazione su Mac
+## Installazione
+
+Apri [Claude Code](https://code.claude.com/docs/en/quickstart), incolla il link di questa repo e scrivi «installamelo». Alla fine si apre da sola la finestra di Ultron: metti la chiave di Fish Audio, scegli la voce, controlli i permessi e lo accendi.
+
+Se preferisci farlo a mano vai a [Mac](#a-mano-su-mac) o [Windows](#a-mano-su-windows).
+
+### Per l'agente che installa
+
+1. Clona la repo nella cartella utente, in `~/ultron`. Su Windows fuori da OneDrive. Se la cartella c'è già non cancellarla: chiedi.
+2. Lancia `scripts/installa.sh`, su Windows `powershell -ExecutionPolicy Bypass -File scripts\installa.ps1`. Scarica 1,4 GB e compila, quindi fallo girare in sottofondo e controlla ogni tanto a che punto è.
+3. Se manca qualcosa lo script si ferma e dice che cosa. Spiegalo all'utente in una riga, chiedi l'ok e installalo. Le licenze e gli accessi, come `claude auth login`, li fa l'utente. Poi rilancia lo stesso script: riparte da dove era arrivato.
+4. Le chiavi le chiede la finestra «Prepara Ultron», che lo script apre quando ha finito. Non chiederle in chat, non leggere `.env` e non scriverci chiavi. Se la finestra non c'è, aprila con `open "Prepara Ultron.command"`, su Windows con un doppio clic su `Prepara Ultron.cmd`.
+5. Chiudi dicendo all'utente di continuare nella finestra. Ricordagli che Ultron fa quello che sente senza chiedere conferma e che nell'ultimo passo può accendere «Chiedi prima dei passi delicati».
+
+### La finestra della prima accensione
+
+| Passo | Che cosa fai |
+|---|---|
+| Voce | incolli la chiave di Fish Audio. Ultron la prova dicendo una parola, la salva in `.env` solo se funziona e ti saluta |
+| Timbro | ascolti le voci e ne scegli una |
+| Riflessi | lasci fare a Claude oppure aggiungi la chiave di Gemini, che accende Decision 2 |
+| Permessi | su Mac dai al **Terminale** Microfono, Registrazione schermo, Accessibilità e Monitoraggio input. Le spunte si accendono mentre li dai. Su Windows serve solo il microfono |
+| Accensione | decidi se deve chiedere prima dei passi delicati e lo accendi |
+
+La riapri quando vuoi con un doppio clic su `Prepara Ultron`.
+
+I permessi macOS li dà al Terminale perché è lui che accende Ultron. Restano al Terminale anche per gli altri programmi che lanci da lì: se smetti di usare Ultron toglili da Impostazioni di Sistema, Privacy e sicurezza. La prima volta che comandi un browser macOS può chiedere anche di poterlo controllare: è il permesso Automazione.
+
+### A mano su Mac
 
 ```
 git clone https://github.com/riccardo-belli/ultron.git
@@ -45,18 +73,11 @@ cd ultron
 scripts/installa.sh
 ```
 
-Lo script controlla che cosa manca e ti dice come metterlo. Poi scarica il modello della voce verificando l'impronta di ogni file, crea il file `.env` e compila. Si può rilanciare quando vuoi.
+Lo script controlla che cosa manca e ti dice come metterlo. Poi scarica il modello della voce verificando l'impronta di ogni file, crea il file `.env`, compila e apre la finestra. Si può rilanciare quando vuoi, anche con un doppio clic su `Installa Ultron.command`.
 
-Poi:
+Da lì in poi Ultron si accende con un doppio clic su `Avvia Ultron.command`. In alto, sotto la telecamera, compare un piccolo cerchio.
 
-1. Apri `.env` (`open -e .env`) e scrivi la chiave di Fish Audio dopo `FISH_AUDIO_API_KEY=`.
-2. Doppio clic su `Avvia Ultron.command`. In alto, sotto la telecamera, compare un piccolo cerchio.
-3. In Impostazioni di Sistema, Privacy e sicurezza, dai al **Terminale** questi permessi: Accessibilità, Registrazione schermo, Monitoraggio input e Microfono. macOS li chiede al Terminale perché è lui che accende Ultron. La prima volta che comandi un browser può chiedere anche di poterlo controllare: è il permesso Automazione.
-4. Esci da Ultron e riaccendilo, così i permessi valgono.
-
-I permessi restano al Terminale anche per gli altri programmi che lanci da lì. Se smetti di usare Ultron, toglili dalla stessa schermata.
-
-## Installazione su Windows
+### A mano su Windows
 
 Apri il Terminale: parte dalla tua cartella utente. Scarica Ultron:
 
@@ -69,8 +90,8 @@ Senza Git: su GitHub Code, Download ZIP. Estrai tutto nella tua cartella utente,
 Poi:
 
 1. Doppio clic su `Installa Ultron.cmd`. Controlla che cosa manca e ti dice da dove prenderlo. Quello che manca lo installi tu, così le licenze le leggi e le accetti tu. Poi rilancia lo stesso file.
-2. Quando c'è tutto, scarica il modello della voce verificando l'impronta di ogni file, ti chiede la chiave di Fish Audio, la scrive in `.env` e compila. Si può rilanciare quando vuoi.
-3. Doppio clic su `Avvia Ultron.cmd`. In alto, al centro dello schermo, compare un piccolo cerchio.
+2. Quando c'è tutto, scarica il modello della voce verificando l'impronta di ogni file, compila e apre la finestra. Si può rilanciare quando vuoi.
+3. Da lì in poi Ultron si accende con un doppio clic su `Avvia Ultron.cmd`. In alto, al centro dello schermo, compare un piccolo cerchio.
 4. Se Ultron non ti sente: Impostazioni, Privacy e sicurezza, Microfono. Devono essere accesi l'accesso al microfono e «Consenti alle app desktop di accedere al microfono». Altri permessi non servono.
 
 Che cosa cambia rispetto al Mac:
@@ -104,7 +125,7 @@ Si può anche scrivere: passa il mouse in alto al centro, dove sul Mac c'è la t
 | memoria | «ricordati che i voli li prendo solo di mattina», «dimentica la cosa dei voli» |
 | storia | «che cosa abbiamo fatto stamattina?», «rifammi il disegno dell'altro giorno», «cancella la storia» |
 | compiti | dopo averli fatti una volta: «ricordati queste ultime due cose come giro del mattino», poi «fammi il giro del mattino» |
-| voce | «abbassa la voce», «parla più forte» |
+| voce | «abbassa la voce», «parla più forte», «usa la mia voce», «torna alla tua voce», «usa la voce di Enzo» |
 | fermare | «fermati», oppure Esc due volte |
 | togliere di mezzo la capsula | «chiuditi»: ferma il lavoro e spegne il microfono, l'app resta accesa |
 | spegnere tutto | Esci nel centro di controllo |
@@ -119,7 +140,7 @@ Stanno nel file `.env`. Dopo una modifica si esce da Ultron e si riaccende.
 
 | Nome | Che cosa fa |
 |---|---|
-| `FISH_AUDIO_API_KEY` | la voce |
+| `FISH_AUDIO_API_KEY` | la voce. Questa e la prossima si mettono da `Prepara Ultron` |
 | `GEMINI_API_KEY` | accende Decision 2, se sul conto di Google c'è credito |
 | `ULTRON_CHIEDE=1` | chiede «sì o no» prima di comprare, mandare, pubblicare, eliminare, installare o dare un permesso |
 | `ULTRON_NOTE` | la cartella dei tuoi appunti in Markdown, per esempio un vault di Obsidian. Senza, le note sono spente |
@@ -131,7 +152,7 @@ Da qui in poi i file da aprire con un doppio clic finiscono in `.command` su Mac
 
 Per cambiare voce: doppio clic su `Scegli la voce`. Si ascoltano e si scelgono con un pulsante, oppure si incolla il link di qualsiasi voce di Fish Audio. Il primo ascolto di ogni voce usa un po' del tuo credito, quelli dopo no.
 
-Dalla stessa pagina Ultron può parlare con la tua voce. Servono una registrazione pulita da 10 a 30 secondi senza musica e le parole esatte che si sentono. Usa la tua voce oppure quella di chi ti ha dato il permesso.
+Dalla stessa pagina Ultron può parlare con la tua voce. Servono una registrazione pulita da 10 a 30 secondi senza musica e le parole esatte che si sentono. Usa la tua voce oppure quella di chi ti ha dato il permesso. Poi passi da una all'altra parlando: «usa la mia voce», «torna alla tua voce».
 
 Per registrare lo schermo: doppio clic su `Avvia per il video`. Usa le note inventate di `examples/note-video`, non collega mail e calendario e tiene ricordi e compiti in un file a parte. I siti restano quelli del tuo browser, con i tuoi accessi.
 
@@ -163,7 +184,7 @@ Le finestre private del browser restano fuori. Se nella finestra davanti c'è un
 | Ascolto e voce | `voce` | trascrizione italiana sul computer, voce di Fish Audio, filtro contro l'eco |
 | App | `app` | regia, capsula e centro di controllo, comandi italiani |
 
-I comandi di tutti i giorni non passano da nessun modello. Per il resto c'è Claude attraverso Claude Code, in sessioni già aperte: Haiku per i passi sullo schermo, Sonnet per i modelli in 3D. Dentro `app/src`: `regia.rs` tiene il ciclo, `cervello.rs` le istruzioni date a Claude, `italiano.rs` i comandi riconosciuti senza modello, `mano.rs` i disegni, `numeri.rs` i numeri da leggere ad alta voce, `lavori.rs` le ricerche in sottofondo, `rete.rs` Firecrawl, `ricordi.rs` la memoria e i compiti imparati, `storia.rs` quello che avete fatto insieme, `voci.rs` la pagina per scegliere la voce. Quello che cambia fra Mac e Windows sta in `sistema`, `finestre` e `tasto`.
+I comandi di tutti i giorni non passano da nessun modello. Per il resto c'è Claude attraverso Claude Code, in sessioni già aperte: Haiku per i passi sullo schermo, Sonnet per i modelli in 3D. Dentro `app/src`: `regia.rs` tiene il ciclo, `cervello.rs` le istruzioni date a Claude, `italiano.rs` i comandi riconosciuti senza modello, `mano.rs` i disegni, `numeri.rs` i numeri da leggere ad alta voce, `lavori.rs` le ricerche in sottofondo, `rete.rs` Firecrawl, `ricordi.rs` la memoria e i compiti imparati, `storia.rs` quello che avete fatto insieme, `voci.rs` la finestra della prima accensione e la pagina per scegliere la voce. Quello che cambia fra Mac e Windows sta in `sistema`, `finestre` e `tasto`.
 
 **Blender.** Ultron dice in una frase che cosa costruire. Una sessione di Claude scrive i pezzi: forma, posizione, misure, colore. `mano.rs` li controlla mentre arrivano e `app/blender/costruisci.py` li mette in scena uno alla volta. Il codice Python che gira in Blender è sempre quello: il modello linguistico manda solo numeri, colori e nomi. Blender deve avere le scorciatoie di fabbrica.
 
@@ -184,7 +205,7 @@ Che cosa cambia nel motore rispetto all'originale: `src-rust/MODIFICHE.md`.
 ## Se qualcosa non va
 
 - **«Manca il permesso…» nella capsula.** Su Mac dai il permesso al Terminale, su Windows accendi il microfono per le app desktop. Poi esci da Ultron e riaccendilo.
-- **Non parla.** Controlla la chiave di Fish Audio in `.env` e il credito sul conto.
+- **Non parla.** Apri `Prepara Ultron` e rimetti la chiave di Fish Audio: dice se non va o se il conto è vuoto.
 - **Non risponde o dice che Claude non c'è.** Nel Terminale o in PowerShell: `claude auth status`. Se l'accesso è scaduto: `claude auth login`.
 - **Non legge le mail.** Controlla che Gmail o Zoho risultino collegati nelle impostazioni dei connettori di claude.ai.
 - **Su Windows la compilazione si ferma o Ultron non si apre.** Controllo intelligente delle app può bloccare i programmi compilati sul tuo PC, che non hanno una firma. Lo trovi in Sicurezza di Windows, Controllo delle app e del browser. È una protezione: se spegnerlo lo decidi tu.

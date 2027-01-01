@@ -137,7 +137,7 @@ function gruppo(titolo, voci, pulsanti) {
 
 async function riempi() {
   const c = await invoke('centro');
-  tassello('t-voce', !c.muta, c.muta ? 'Muta, scrive e basta' : 'Accesa');
+  tassello('t-voce', !c.muta, c.muta ? 'Muta, scrive e basta' : c.voce || 'Accesa');
   const { posta, calendario } = c.collegati;
   tassello('t-posta', posta || calendario, posta && calendario ? 'Collegate, sola lettura' : posta ? 'Solo le mail' : calendario ? 'Solo l’agenda' : c.mancata ? 'Non si collega' : c.posta ? 'Si collega' : 'Non collegate');
   tassello('t-decisione', c.decisione === 'acceso', { acceso: 'Acceso', credito: 'Manca il credito', chiave: 'Manca la chiave', prova: 'Controllo' }[c.decisione] ?? 'Non risponde');

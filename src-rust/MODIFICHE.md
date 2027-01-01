@@ -106,3 +106,4 @@
 - `titleMentionsPrivate`, `BROWSER_PRIVATE`: le finestre private si riconoscono anche dai nomi italiani, come «Navigazione anonima» di Firefox.
 - `engine/agent.rs`, `closes_goal`: scrivere in un campo con Invio copre anche il clic e il tasto chiesti a parte. Prima il motore mandava il messaggio e poi diceva di non aver finito.
 - `Cargo.toml`: la finestra originale di Hover (feature `desktop`) non si compila da questa repo, perché le sue pagine e i suoi script non ci sono. Ultron usa solo il motore. Per avere Hover intero: https://github.com/promptadvisers/hover
+- `decision.rs`, `send`: una chiave di Google sbagliata torna con un 400 e il motivo nei dettagli. Adesso si dice che è la chiave.

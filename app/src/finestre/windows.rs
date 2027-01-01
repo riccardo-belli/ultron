@@ -134,3 +134,6 @@ pub fn restituisci() {
         }
     }
 }
+
+/// Qui l'icona è già quella del programma.
+pub fn come_le_altre() {}

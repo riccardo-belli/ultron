@@ -180,19 +180,6 @@ if (-not [IO.File]::Exists($impostazioni)) {
   Bene 'Creato .env, dove stanno le tue chiavi'
 }
 function Chiave { [regex]::Match([IO.File]::ReadAllText($impostazioni), '(?m)^FISH_AUDIO_API_KEY=[ \t"'']*([^\s"'']+)').Groups[1].Value }
-if ($chiede -and -not (Chiave)) {
-  Write-Host "`nLa voce di Ultron è di Fish Audio. La chiave si crea su https://fish.audio/app/api-keys/"
-  $scritta = Read-Host 'Incolla qui la chiave e premi Invio (non si vede mentre la scrivi). Solo Invio per farlo dopo' -AsSecureString
-  $scritta = (New-Object Net.NetworkCredential '', $scritta).Password.Trim()
-  if ($scritta -match '^[\w.\-]+$') {
-    $testo = [IO.File]::ReadAllText($impostazioni)
-    if ($testo -match '(?m)^FISH_AUDIO_API_KEY=') { $testo = $testo -replace '(?m)^FISH_AUDIO_API_KEY=[^\r\n]*', "FISH_AUDIO_API_KEY=$scritta" }
-    else { $testo = $testo.TrimEnd() + "`r`nFISH_AUDIO_API_KEY=$scritta`r`n" }
-    [IO.File]::WriteAllText($impostazioni, $testo, (New-Object Text.UTF8Encoding $false))
-    Bene 'Chiave scritta in .env'
-  }
-  elseif ($scritta) { Nota 'Questa non sembra una chiave: non l''ho scritta.' }
-}
 
 Write-Host "`nCompilo Ultron. La prima volta ci vuole qualche minuto.`n"
 & "$PSScriptRoot\compila.ps1"
@@ -212,8 +199,9 @@ if ($chiede) {
   }
 }
 if (-not (Chiave)) {
-  Write-Host "`nAdesso metti la chiave di Fish Audio nel file .env, dopo FISH_AUDIO_API_KEY=. Si apre con: notepad `"$impostazioni`""
-  Write-Host 'Poi fai doppio clic su «Avvia Ultron.cmd».'
+  Write-Host "`nApro la finestra per accenderlo la prima volta: voce, chiavi e microfono."
+  Write-Host 'Se la chiudi la riapri con «Prepara Ultron.cmd».'
+  [void](Start-Process -FilePath "$radice\target\release\ultron.exe" -ArgumentList '--prepara' -WorkingDirectory $radice -PassThru)
 }
 else { Write-Host "`nFai doppio clic su «Avvia Ultron.cmd»." }
 Write-Host 'Se Ultron non ti sente: Impostazioni, Privacy e sicurezza, Microfono, «Consenti alle app desktop di accedere al microfono».'

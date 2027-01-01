@@ -308,6 +308,10 @@ pub async fn send(http: &Client, k: &Keys, purpose: &'static str, body: Value) -
     let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     if !status.is_success() {
         let code = value["error"]["code"].as_str().unwrap_or_default();
+        // An invented key comes back as a 400, with the reason in the details.
+        let bad_key = value["error"]["details"]
+            .as_array()
+            .is_some_and(|d| d.iter().any(|d| d["reason"] == "API_KEY_INVALID"));
         return Err(fail(
             if status.as_u16() == 400
                 && matches!(
@@ -322,6 +326,7 @@ pub async fn send(http: &Client, k: &Keys, purpose: &'static str, body: Value) -
                 Failure::Blocked
             } else {
                 Failure::Unavailable(match status.as_u16() {
+                    _ if bad_key => "check the Google API key",
                     401 | 403 => "check the Google API key",
                     402 => "no credit left on the Google API key",
                     429 => "rate limited",

@@ -37,6 +37,16 @@ fn saggio() -> Result<Value> {
     decision::build(&Frame::default(), &Step::new("Observe only."), None)
 }
 
+/// Una chiave appena incollata, provata con una domanda vera: «credito» o «chiave» quando è quello che manca.
+pub async fn prova(rete: &reqwest::Client, chiave: &str) -> std::result::Result<(), &'static str> {
+    let domanda = saggio().map_err(|_| "no")?;
+    decision::send(rete, &reflexdesk::settings::Keys::google_only(chiave), "check", domanda).await.map(|_| ()).map_err(|e| perche(&e.to_string()))
+}
+
+fn perche(motivo: &str) -> &'static str {
+    if motivo.contains("no credit") { "credito" } else if motivo.contains("API key") { "chiave" } else { "no" }
+}
+
 /// Accende Decision 2 quando risponde e lo spegne quando `caduta` dice che ha smesso.
 pub async fn sorveglia<F: Future<Output = Result<()>>>(prova: impl Fn() -> F, accendi: impl Fn(bool), caduta: Arc<Notify>, pausa: Duration) {
     let mut detto = String::new();
@@ -59,7 +69,7 @@ pub async fn sorveglia<F: Future<Output = Result<()>>>(prova: impl Fn() -> F, ac
             Err(e) => {
                 // Lo stesso motivo non si ripete ogni due minuti.
                 let motivo = e.to_string();
-                e_adesso(if motivo.contains("no credit") { "credito" } else if motivo.contains("API key") { "chiave" } else { "no" });
+                e_adesso(perche(&motivo));
                 if motivo != detto {
                     tracing::info!("Decision 2 spento, sceglie Claude: {motivo}");
                     detto = motivo;

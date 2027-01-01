@@ -85,8 +85,10 @@ print
 si "Ultron è pronto"
 chiave="$(sed -n 's/^FISH_AUDIO_API_KEY=//p' .env | tail -1 | tr -d "\"'\r ")"
 if [[ -z $chiave ]]; then
-  print "\nAdesso metti la chiave di Fish Audio nel file .env (open -e .env)."
-  print "Poi fai doppio clic su «Avvia Ultron.command»."
+  print "\nApro la finestra per accenderlo la prima volta: voce, chiavi e permessi."
+  print "Se la chiudi la riapri con «Prepara Ultron.command»."
+  # Sempre dal Terminale, anche quando l'installazione la fa un altro programma: è lui che riceve i permessi di macOS.
+  open "Prepara Ultron.command"
 else
   print "\nFai doppio clic su «Avvia Ultron.command»."
 fi

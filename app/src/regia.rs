@@ -10,6 +10,7 @@ use crate::motore::{self, Esito, Motore};
 use crate::rete;
 use crate::ricordi::{Compito, Quale, Ricordi, si_rifa_uguale, somiglia};
 use crate::sistema::{self, adatta};
+use crate::voci;
 use crate::storia::{self, Episodio, Storia};
 use crate::voce::Voce;
 use anyhow::Result;
@@ -520,7 +521,7 @@ fn parole_nuove(cosa: &str, richiesta: &str) -> usize {
 }
 
 /// Un'impostazione accesa. Chi scrive «sì» o «true» vuole dire 1.
-fn vuol_dire_si(valore: &str) -> bool {
+pub fn vuol_dire_si(valore: &str) -> bool {
     !["", "0", "no", "false", "off"].contains(&valore.trim().to_lowercase().as_str())
 }
 
@@ -713,6 +714,7 @@ impl Regia {
         let ricordi = self.ricordi.lock();
         json!({
             "muta": buadive_voice::fish_tts::MUTA.load(SeqCst), "posta": self.posta.is_some(), "mancata": self.posta_mancata.lock().is_some(), "collegati": collegati, "decisione": crate::decisione::stato(),
+            "voce": voci::come_si_chiama(&self.voce.in_uso().0),
             "richieste": richieste, "compiti": ricordi.nomi().collect::<Vec<_>>(), "fatti": ricordi.fatti(), "storia": self.storia.lock().in_breve(),
         })
     }
@@ -852,7 +854,7 @@ impl Regia {
             // Vale una volta sola.
             lasciato = self.interrotto.lock().take().filter(|(quando, _)| quando.elapsed() < Duration::from_secs(180)).map(|(_, ordine)| ordine);
         }
-        if self.costruisce.load(SeqCst) && lasciato.is_none() && italiano::si_risponde_accanto(&testo) {
+        if self.costruisce.load(SeqCst) && lasciato.is_none() && (italiano::si_risponde_accanto(&testo) || matches!(Self::altra_voce(&testo), Some((_, None)))) {
             self.accanto(testo);
             return;
         }
@@ -959,6 +961,13 @@ impl Regia {
         tokio::spawn(async move {
             let da = Instant::now();
             let mut r = Resoconto { richiesta: testo.clone(), ..Resoconto::default() };
+            if let Some((quale, None)) = Self::altra_voce(&testo) {
+                let frase = regia.cambia_voce(&quale).await;
+                regia.dillo(giro, frase, &mut r, da);
+                r.totale_ms = da.elapsed().as_millis() as u64;
+                regia.racconto(r);
+                return;
+            }
             let lavoro = if ["punto", "come va"].iter().any(|p| testo.to_lowercase().contains(p)) { "Blender sta ancora costruendo quello che ti hanno chiesto prima: di' questo." } else { "Rispondi solo alla domanda: di Blender e di quello che stai facendo non parlare." };
             let domanda = format!("{}{}\n{lavoro} Scrivi un DI e basta, niente FAI e niente GUARDA.\nRichiesta: {testo}", regia.contesto(&testo).await, regia.umore(&testo));
             let ricordo = regia.ricordo();
@@ -999,6 +1008,43 @@ impl Regia {
             }
             regia.racconto(r);
         });
+    }
+
+    fn altra_voce(testo: &str) -> Option<(italiano::QualeVoce, Option<String>)> {
+        // Le cartelle si leggono solo quando la frase può parlare di una voce.
+        let semplice = buadive_core::italian::plain(testo);
+        let forse = ["voce", "voci", "come", "torna", "ritorna", "rimetti", "cambia", "switcha", "suiccia"].iter().any(|p| semplice.split(' ').any(|q| q == *p));
+        let nomi: Vec<String> = if forse { voci::disponibili(&crate::dati()).into_iter().map(|(n, _)| n).collect() } else { return None };
+        italiano::cambia_voce(testo, &nomi)
+    }
+
+    /// La voce cambia subito, senza riavvio, e resta anche alla prossima accensione. Torna la frase da dire.
+    async fn cambia_voce(&self, quale: &italiano::QualeVoce) -> String {
+        let dati = crate::dati();
+        let (adesso, modello) = self.voce.in_uso();
+        let (nuova, frase) = match voci::scegli(quale, &adesso, voci::di_prima(&dati).as_deref(), &voci::disponibili(&dati)) {
+            Ok(scelta) => scelta,
+            Err(manca) => return manca,
+        };
+        if nuova == adesso {
+            return frase;
+        }
+        if let Err(e) = self.voce.cambia(&nuova, &frase).await {
+            tracing::warn!("La voce non si cambia: {e:#}");
+            return "Quella voce adesso non parte, quindi resto così.".into();
+        }
+        if let Err(e) = voci::segna(&dati, &adesso, &nuova, &modello) {
+            tracing::warn!("La voce scelta non si salva: {e}");
+        }
+        tracing::info!("Voce: {}", voci::come_si_chiama(&nuova).unwrap_or_else(|| "una di Fish Audio".into()));
+        let voce = self.voce.clone();
+        tokio::spawn(async move { voce.frasi_fisse(dati.join("frasi"), italiano::frasi_fisse()).await });
+        frase
+    }
+
+    /// Il resto di una richiesta, dopo averne fatta la prima parte.
+    fn poi<'a>(&'a self, giro: u64, testo: &'a str, da: Instant, r: &'a mut Resoconto) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(self.rispondi(giro, testo, da, r))
     }
 
     fn racconto(&self, r: Resoconto) {
@@ -1202,6 +1248,15 @@ impl Regia {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
             return Some(Ok(Esito { verificato: true, ..Esito::default() }));
+        }
+        if let Some(quale) = dopo("change voice to") {
+            let quale = match quale.to_lowercase().as_str() {
+                "mine" => italiano::QualeVoce::Mia,
+                "default" => italiano::QualeVoce::Tua,
+                "previous" => italiano::QualeVoce::Prima,
+                _ => italiano::QualeVoce::Nome(voci::disponibili(&crate::dati()).into_iter().map(|(n, _)| n).find(|n| n.eq_ignore_ascii_case(&quale)).unwrap_or(quale)),
+            };
+            return Some(Ok(Esito { verificato: true, frase: Some(self.cambia_voce(&quale).await), ..Esito::default() }));
         }
         if let Some(argomento) = basso.strip_prefix("open work").filter(|r| r.is_empty() || r.starts_with(' ')) {
             return Some(match self.ricerca_finita(argomento).or_else(|| self.ricerca_finita("")) {
@@ -1711,6 +1766,14 @@ impl Regia {
                 self.dillo(giro, "Ecco la ricerca.".into(), r, da);
             }
             return self.semplice(giro, Azione::Ordine(format!("open work {argomento}").trim_end().into()), da, r).await;
+        }
+        if let Some((quale, resto)) = Self::altra_voce(testo) {
+            let frase = self.cambia_voce(&quale).await;
+            self.dillo(giro, frase, r, da);
+            return match resto {
+                Some(resto) if self.vale(giro) => self.poi(giro, &resto, da, r).await,
+                _ => Ok(()),
+            };
         }
         if let Some(quanto) = italiano::tono_di_voce(testo) {
             let prima = buadive_voice::change_loudness(0);

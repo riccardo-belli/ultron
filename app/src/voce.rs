@@ -25,6 +25,8 @@ const INSIEME: usize = 3;
 
 struct Battuta {
     giro: u64,
+    /// Con quale voce: cambiandola a metà, una frase già pronta resta com'era.
+    cfg: Arc<AppConfig>,
     /// Com'è scritta a schermo.
     scritta: String,
     /// Come va letta: con i numeri in lettere.
@@ -52,7 +54,7 @@ pub struct Voce {
     pub ascolto: VoiceEngine,
     pub eventi: SteeringHub,
     speaker: FishSpeaker,
-    cfg: Arc<AppConfig>,
+    cfg: Arc<RwLock<Arc<AppConfig>>>,
     coda: mpsc::UnboundedSender<Battuta>,
     giro: Arc<AtomicU64>,
     sospese: Arc<AtomicUsize>,
@@ -133,7 +135,7 @@ impl Voce {
         let speaker = FishSpeaker::new(ascolto.speech_guard().clone());
         let (coda, mut arrivi) = mpsc::unbounded_channel::<Battuta>();
         let voce = Self {
-            ascolto, eventi, speaker, cfg, coda,
+            ascolto, eventi, speaker, cfg: Arc::new(RwLock::new(cfg)), coda,
             giro: Arc::default(), sospese: Arc::default(), zitta: Arc::default(), fisse: Arc::default(), dette: Arc::default(), insieme: Arc::new(tokio::sync::Semaphore::new(INSIEME)),
         };
         let mia = voce.clone();
@@ -184,12 +186,12 @@ impl Voce {
                 dette.pop_front();
             }
         }
-        let esito = self.speaker.speak_as(&self.cfg, VoiceProfile::Ultron, &b.testo).await;
+        let esito = self.speaker.speak_as(&b.cfg, VoiceProfile::Ultron, &b.testo).await;
         if let Some(ultima) = self.dette.lock().back_mut() {
             ultima.finita = Some(Instant::now());
         }
         if !self.fisse.read().contains(&b.testo) {
-            self.speaker.forget(&self.cfg, VoiceProfile::Ultron, &b.testo);
+            self.speaker.forget(&b.cfg, VoiceProfile::Ultron, &b.testo);
         }
         if esito? == SpeakOutcome::Interrupted && valida() {
             // Qualcuno ha parlato sopra. Prima di andare avanti si aspetta di sapere che cosa ha detto.
@@ -256,14 +258,15 @@ impl Voce {
     fn in_coda(&self, testo: &str) {
         self.sospese.fetch_add(1, SeqCst);
         let letta = if self.fisse.read().contains(testo) { testo.to_owned() } else { crate::numeri::a_voce(testo) };
-        let (speaker, cfg, frase) = (self.speaker.clone(), Arc::clone(&self.cfg), letta.clone());
+        let cfg = self.cfg();
+        let (speaker, sua, frase) = (self.speaker.clone(), Arc::clone(&cfg), letta.clone());
         let insieme = Arc::clone(&self.insieme);
         let pronta = tokio::spawn(async move {
             let mut prove = 0;
             loop {
                 let esito = {
                     let _posto = insieme.acquire().await?;
-                    speaker.prepare(&cfg, VoiceProfile::Ultron, &[&frase], None).await
+                    speaker.prepare(&sua, VoiceProfile::Ultron, &[&frase], None).await
                 };
                 match esito {
                     Err(e) if prove < 4 && format!("{e:#}").contains("429") => {
@@ -274,7 +277,7 @@ impl Voce {
                 }
             }
         });
-        let _ = self.coda.send(Battuta { giro: self.giro.load(SeqCst), scritta: testo.to_owned(), testo: letta, pronta, decisa: Instant::now() });
+        let _ = self.coda.send(Battuta { giro: self.giro.load(SeqCst), cfg, scritta: testo.to_owned(), testo: letta, pronta, decisa: Instant::now() });
     }
 
     /// Smette subito e scarta quello che era in coda.
@@ -288,14 +291,42 @@ impl Voce {
         self.sospese.load(SeqCst) > 0
     }
 
+    fn cfg(&self) -> Arc<AppConfig> {
+        Arc::clone(&self.cfg.read())
+    }
+
+    /// La voce che si sente adesso, e il suo modello.
+    pub fn in_uso(&self) -> (String, String) {
+        let cfg = self.cfg();
+        (cfg.fish_voice_ultron.clone(), cfg.fish_model.clone())
+    }
+
+    /// Da adesso si parla con un'altra voce. Prima le si fa leggere `frase`, la prossima che si dirà: se Fish
+    /// Audio la rifiuta resta quella di prima.
+    pub async fn cambia(&self, voce: &str, frase: &str) -> Result<()> {
+        let nuova = Arc::new(AppConfig { fish_voice_ultron: voce.to_owned(), ..(*self.cfg()).clone() });
+        for pezzo in buadive_voice::pieces(frase) {
+            self.speaker.prepare(&nuova, VoiceProfile::Ultron, &[&crate::numeri::a_voce(pezzo)], None).await?;
+        }
+        *self.cfg.write() = nuova;
+        self.fisse.write().clear();
+        Ok(())
+    }
+
     /// Scarica una volta sola le frasi di tutti i giorni, così partono senza aspettare la rete.
     pub async fn frasi_fisse(&self, cartella: PathBuf, frasi: Vec<String>) {
+        let cfg = self.cfg();
         for frase in frasi {
-            if let Err(e) = self.speaker.prepare(&self.cfg, VoiceProfile::Ultron, &[&frase], Some(&cartella)).await {
+            if let Err(e) = self.speaker.prepare(&cfg, VoiceProfile::Ultron, &[&frase], Some(&cartella)).await {
                 tracing::warn!("Frase non pronta: {e:#}");
                 return;
             }
-            self.fisse.write().insert(frase);
+            let mut fisse = self.fisse.write();
+            // Intanto la voce è cambiata: queste non si diranno più.
+            if !Arc::ptr_eq(&cfg, &self.cfg()) {
+                return;
+            }
+            fisse.insert(frase);
         }
         tracing::info!("Frasi pronte");
     }
@@ -306,7 +337,7 @@ impl Voce {
     }
 
     pub fn ha_la_chiave(&self) -> bool {
-        self.cfg.fish_key().is_some()
+        self.cfg().fish_key().is_some()
     }
 }
 

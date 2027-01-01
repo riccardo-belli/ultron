@@ -14,6 +14,9 @@
 body { min-height: 100vh; display: flex; flex-direction: column; justify-content: center; padding: 48px 32px; background: var(--fondo); color: var(--testo); font: 400 15px/24px -apple-system, "SF Pro Text", system-ui, sans-serif; }
 main { width: 100%; max-width: 1040px; margin: 0 auto; }
 h1 { font: 500 32px/40px -apple-system, "SF Pro Display", system-ui, sans-serif; letter-spacing: -.01em; }
+header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+header a { padding: 0 12px; color: var(--secondo); text-underline-offset: 3px; }
+header a:hover { color: var(--testo); }
 .modelli { display: flex; align-items: center; gap: 16px; margin-top: 28px; padding: 0 12px; }
 .gruppo { display: flex; gap: 2px; padding: 2px; background: #0f1012; border-radius: 10px; }
 .gruppo button { height: 32px; padding: 0 14px; background: none; color: var(--secondo); }
@@ -70,7 +73,7 @@ li.rotta .nome { color: var(--secondo); }
 @media (prefers-reduced-motion: reduce) { li, button { transition: none; } button:active { transform: none; } }
 </style>
 <main>
-  <h1>Scegli la voce di Ultron</h1>
+  <header><h1>Scegli la voce di Ultron</h1><a href="/avvio">Chiavi e permessi</a></header>
   <p class="frase">Dicono tutte la stessa cosa, con le esitazioni di chi sta pensando: «Mmh... allora, il video l'ho aperto. Marco però dice che sul codice l'intelligenza artificiale sbaglia ancora spesso. Eh, un po' ha ragione. Gli ho preparato due righe: vuoi sentirle, prima che le mandi?»</p>
   <div class="modelli">
     <div class="gruppo" role="group" aria-label="Modello di voce"><button type="button" data-modello="s3-pro">S3 Pro</button><button type="button" data-modello="drama-3">Drama 3</button></div>
