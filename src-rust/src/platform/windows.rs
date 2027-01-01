@@ -8,6 +8,7 @@ use ::windows::{
     Win32::{
         Foundation::{CloseHandle, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS},
+        Graphics::Gdi::{MonitorFromPoint, MonitorFromWindow, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL},
         System::{Com::*, LibraryLoader::GetModuleHandleW, Threading::*},
         UI::{Accessibility::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
@@ -278,6 +279,46 @@ impl Drop for LetThrough {
 }
 /// What a click at this point would reach: 0 that window, 2 another app is in use, 3 our own bar, 4 another
 /// window of the same app, 5 another app, 6 nothing.
+/// Where a window that goes past the free part of its screen fits in it, no smaller than needed.
+fn inside(window: Rect, free: Rect) -> Rect {
+    let (w, h) = (window.w.min(free.w), window.h.min(free.h));
+    Rect { x: window.x.clamp(free.x, free.x + free.w - w), y: window.y.clamp(free.y, free.y + free.h - h), w, h }
+}
+/// Puts a window at a place, without counting the border to drag that nobody sees.
+unsafe fn place(w: HWND, wanted: Rect) -> Result<()> {
+    let mut outer = RECT::default();
+    GetWindowRect(w, &mut outer)?;
+    let (outer, inner) = (rect(outer), rect(apps::frame_rect(w).context("Window unavailable")?));
+    SetWindowPos(
+        w,
+        None,
+        (wanted.x - (inner.x - outer.x)) as i32,
+        (wanted.y - (inner.y - outer.y)) as i32,
+        (wanted.w + outer.w - inner.w) as i32,
+        (wanted.h + outer.h - inner.h) as i32,
+        SWP_NOZORDER | SWP_NOACTIVATE,
+    )?;
+    Ok(())
+}
+/// A window that goes past the edge cannot be photographed nor clicked where it is hidden. It happens when the
+/// scale of the screen changes, or to who drags it half away. Across two screens it stays where it is.
+unsafe fn bring_inside(win: &WindowInfo) -> bool {
+    const SLACK: f64 = 14.;
+    let (w, b) = (hwnd(win), win.bounds);
+    if IsZoomed(w).as_bool() || IsIconic(w).as_bool() || b.w < 60. || b.h < 60. {
+        return false;
+    }
+    let corners = [(b.x + SLACK, b.y + SLACK), (b.x + b.w - SLACK, b.y + SLACK), (b.x + SLACK, b.y + b.h - SLACK), (b.x + b.w - SLACK, b.y + b.h - SLACK)];
+    if corners.iter().all(|(x, y)| !MonitorFromPoint(POINT { x: *x as i32, y: *y as i32 }, MONITOR_DEFAULTTONULL).is_invalid()) {
+        return false;
+    }
+    let Some((_, free)) = see::monitor(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST)) else { return false };
+    let moved = place(w, inside(b, free)).is_ok();
+    if moved {
+        thread::sleep(Duration::from_millis(350));
+    }
+    moved
+}
 unsafe fn hit(win: &WindowInfo, x: f64, y: f64) -> i32 {
     if !RUNNING.load(Ordering::Acquire) {
         return 1;
@@ -285,8 +326,10 @@ unsafe fn hit(win: &WindowInfo, x: f64, y: f64) -> i32 {
     if !active(win.pid) {
         return 2;
     }
-    let over = WindowFromPoint(POINT { x: x.round() as i32, y: y.round() as i32 });
-    if over.is_invalid() {
+    let point = POINT { x: x.round() as i32, y: y.round() as i32 };
+    let over = WindowFromPoint(point);
+    // A window can go past the edge of the screen. The mouse cannot: it would click on the edge instead.
+    if over.is_invalid() || MonitorFromPoint(point, MONITOR_DEFAULTTONULL).is_invalid() {
         return 6;
     }
     let root = GetAncestor(over, GA_ROOT);
@@ -699,8 +742,11 @@ fn dark(on: Option<bool>) -> Result<()> {
 impl Native {
     fn read_window_once(&self, pixels: bool) -> Result<Frame> {
         let _guard = SCAN.lock().unwrap_or_else(|e| e.into_inner());
-        let win = unsafe { foreground()? };
+        let mut win = unsafe { foreground()? };
         ensure!(!see::is_private(&win), "Incognito or private window excluded");
+        if crate::guard::spoken_policy() && unsafe { bring_inside(&win) } {
+            win = unsafe { foreground()? };
+        }
         let mut f = unsafe { scan(&win) }.unwrap_or_else(|_| Frame {
             window: win.clone(),
             source: "Screen".into(),
@@ -857,11 +903,8 @@ impl DesktopDriver for Native {
                 let _ = ShowWindow(w, SW_RESTORE);
                 thread::sleep(Duration::from_millis(120));
             }
-            let free = ::windows::Win32::Graphics::Gdi::MonitorFromWindow(w, ::windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONEAREST);
-            let (_, free) = see::monitor(free).context("Display unavailable")?;
-            let mut outer = RECT::default();
-            GetWindowRect(w, &mut outer)?;
-            let (outer, inner) = (rect(outer), rect(apps::frame_rect(w).context("Window unavailable")?));
+            let (_, free) = see::monitor(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST)).context("Display unavailable")?;
+            let inner = rect(apps::frame_rect(w).context("Window unavailable")?);
             let wanted = match action {
                 "left" => Rect { w: (free.w / 2.).floor(), ..free },
                 "right" => Rect { x: free.x + (free.w / 2.).floor(), w: free.w - (free.w / 2.).floor(), ..free },
@@ -870,16 +913,7 @@ impl DesktopDriver for Native {
                     Rect { x: free.x + (free.w - w) / 2., y: free.y + (free.h - h) / 2., w, h }
                 }
             };
-            // Around what shows there is a border to drag, which nobody sees.
-            SetWindowPos(
-                w,
-                None,
-                (wanted.x - (inner.x - outer.x)) as i32,
-                (wanted.y - (inner.y - outer.y)) as i32,
-                (wanted.w + outer.w - inner.w) as i32,
-                (wanted.h + outer.h - inner.h) as i32,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            )?;
+            place(w, wanted)?;
         }
         Ok(match action {
             "left" => format!("Tiled {} to the left half.", win.app),
@@ -1101,6 +1135,14 @@ impl DesktopDriver for Native {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_window_past_the_edge_fits_in_the_screen() {
+        let r = |x, y, w, h| Rect { x, y, w, h };
+        let free = r(0., 0., 1920., 1008.);
+        assert_eq!(inside(r(-2., 0., 1926., 1395.), free), r(0., 0., 1920., 1008.), "taller than the screen");
+        assert_eq!(inside(r(1500., 700., 800., 600.), free), r(1120., 408., 800., 600.), "dragged half away");
+        assert_eq!(inside(r(2100., 200., 800., 600.), r(1920., 0., 1280., 984.)), r(2100., 200., 800., 600.), "on the second screen");
+    }
     #[test]
     fn a_hand_that_rests_on_the_mouse_does_not_take_over() {
         let mut path = Path::default();
