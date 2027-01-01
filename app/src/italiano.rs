@@ -970,8 +970,17 @@ pub fn vuole_un_segno(testo: &str) -> bool {
     let domanda = ["che ", "cosa", "come", "quant", "chi ", "perch", "dove", "qual", "quando", "in che", "a che", "con che", "posso", "si pu"].iter().any(|d| basso.trim_start().starts_with(d))
         || ["dove ", " come si ", " clicco", " devo ", "spiegami", "insegnami", "fammi vedere come"].iter().any(|d| basso.contains(d));
     // «Aggiungi un evento», «rifai la battuta»: con Blender davanti non parlano della scena.
-    const ALTROVE: &[&str] = &["battuta", "barzelletta", "storia", "ricerca", "ricerche", "domanda", "risposta", "appunto", "appunti", "post", "mail", "email", "messaggio", "evento", "appuntamento", "promemoria", "calendario", "cartella", "file", "ricordi", "memoria", "volume", "lista", "playlist", "preferiti", "carrello"];
-    !domanda && !basso.split(|c: char| !c.is_alphanumeric()).any(|p| ALTROVE.contains(&p)) && parole.any(|p| VERBI.contains(&p))
+    const ALTROVE: &[&str] = &["battuta", "barzelletta", "storia", "ricerca", "ricerche", "domanda", "risposta", "appunto", "appunti", "post", "mail", "email", "messaggio", "evento", "appuntamento", "promemoria", "calendario", "cartella", "file", "ricordi", "memoria", "volume", "lista", "playlist", "preferiti", "carrello", "voce", "musica", "video", "pausa", "microfono", "schermo", "vedere", "ridere", "sentire"];
+    // «Fai il tetto blu», «togli l'albero», «rendila più alta»: il verbo da solo non basta, conta di che cosa si parla.
+    const DEBOLI: &[&str] = &["fai", "fallo", "falla", "falle", "falli", "fammi", "fammelo", "fammela", "metti", "mettici", "mettilo", "mettila", "cambia", "cambialo", "cambiala", "rendi", "rendilo", "rendila", "togli", "toglilo", "togline", "leva", "elimina", "cancella", "gira", "giralo", "girala", "allarga", "allunga", "accorcia", "ingrandisci", "ingrandiscilo", "ingrandiscila", "rimpicciolisci", "alza", "abbassa", "duplica"];
+    const DI_SCENA: &[&str] = &["blu", "azzurr", "ross", "verd", "giall", "bianc", "ner", "arancion", "viola", "rosa", "grigi", "marron", "dorat", "oro", "argent", "color", "albero", "alberi", "tett", "mur", "porta", "porte", "sole", "luna", "stell", "nuvol", "casa", "casetta", "castell", "torr", "camino", "staccionat", "fior", "prat", "cub", "sfer", "cilindr", "con", "piramid", "bandier", "pont", "gradin", "scal", "ruot", "rett", "cerchi", "line"];
+    const MISURE: &[&str] = &["grand", "piccol", "alt", "bass", "larg", "strett", "lung", "cort", "scur", "chiar", "spess", "sottil"];
+    let tutte: Vec<&str> = basso.split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty()).collect();
+    // La radice con la sua desinenza: «rosso» e «rosse» sì, «nervoso» e «conto» no.
+    let radice = |p: &str, r: &str| p.strip_prefix(r).is_some_and(|coda| coda.len() <= 2 && coda.chars().all(|c| "aeiouh".contains(c)));
+    let misura = tutte.windows(2).any(|d| ["più", "piu", "meno"].contains(&d[0]) && MISURE.iter().any(|m| radice(d[1], m)));
+    let debole = tutte.iter().any(|p| DEBOLI.contains(p)) && (misura || tutte.iter().any(|p| DI_SCENA.iter().any(|r| *p != "con" && *p != "come" && *p != "neo" && radice(p, r))));
+    !domanda && !tutte.iter().any(|p| ALTROVE.contains(p)) && (debole || parole.any(|p| VERBI.contains(&p)))
 }
 
 /// Chiede un disegno o un modello e dice in quale programma: «costruisci una casa in Blender».
