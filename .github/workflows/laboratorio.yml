@@ -1,0 +1,507 @@
+name: Laboratorio Windows
+on:
+  push:
+    branches: [laboratorio]
+    paths: ['.github/workflows/laboratorio.yml']
+permissions:
+  contents: read
+jobs:
+  prove:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nome: x64
+            os: windows-2025
+          - nome: arm
+            os: windows-11-arm
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 350
+    env:
+      LAB: ${{ matrix.nome }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepara
+        run: ./lab/prepara.ps1
+      - name: Giro 01
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 01
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-01
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 02
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 02
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 02
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-02
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 03
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 03
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 03
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-03
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 04
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 04
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 04
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-04
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 05
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 05
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 05
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-05
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 06
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 06
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 06
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-06
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 07
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 07
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 07
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-07
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 08
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 08
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 08
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-08
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 09
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 09
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 09
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-09
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 10
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 10
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 10
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-10
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 11
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 11
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 11
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-11
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 12
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 12
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 12
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-12
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 13
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 13
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 13
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-13
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 14
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 14
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 14
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-14
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 15
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 15
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 15
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-15
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 16
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 16
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 16
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-16
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 17
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 17
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 17
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-17
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 18
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 18
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 18
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-18
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 19
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 19
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 19
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-19
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 20
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 20
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 20
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-20
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 21
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 21
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 21
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-21
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 22
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 22
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 22
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-22
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 23
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 23
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 23
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-23
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 24
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 24
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 24
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-24
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 25
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 25
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 25
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-25
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 26
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 26
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 26
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-26
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 27
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 27
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 27
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-27
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 28
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 28
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 28
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-28
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 29
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 29
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 29
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-29
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Attendi 30
+        if: always() && env.FINE != '1'
+        run: ./lab/aspetta.ps1
+      - name: Giro 30
+        if: always() && env.FINE != '1'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: ./lab/giro.ps1
+      - name: Esiti 30
+        if: always() && env.FINE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}-30
+          path: esiti
+          retention-days: 3
+          if-no-files-found: ignore
