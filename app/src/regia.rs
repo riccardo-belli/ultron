@@ -2021,7 +2021,7 @@ impl Regia {
                     self.dillo(giro, perche.unwrap_or_else(|| "Non ci sono riuscito, non ho cambiato niente.".into()), r, da);
                 } else if r.detto.is_empty() {
                     self.dillo(giro, if r.ordini.is_empty() { "Non ho capito. Me lo ridici?" } else { "Fatto." }.into(), r, da);
-                } else if !chiude && fatti.last().is_some_and(|f| f.to_lowercase().starts_with("build in blender")) {
+                } else if !chiude && fatti.last().is_some_and(|f| f.to_lowercase().starts_with("build in blender") && f.ends_with(": riuscito")) {
                     // Per costruire ci vuole un po': alla fine si dice che è pronto.
                     self.dillo(giro, "Ecco fatto.".into(), r, da);
                 }
