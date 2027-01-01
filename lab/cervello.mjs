@@ -10,9 +10,13 @@ function rispondi(corpo) {
   const sistema = testo(corpo.system);
   const utenti = (corpo.messages || []).filter(m => m.role === 'user').map(m => testo(m.content));
   const ultimo = utenti.at(-1) || '';
-  let richiesta = '', da = 0;
-  utenti.forEach((t, i) => { const m = [...t.matchAll(/Richiesta: (.*)/g)].at(-1); if (m) { richiesta = m[1]; da = i; } });
-  const passo = utenti.length - 1 - da;
+  let richiesta = '';
+  utenti.forEach((t, i) => { const m = [...t.matchAll(/Richiesta: (.*)/g)].at(-1); if (m) { richiesta = m[1]; } });
+  // Ogni messaggio ripete la richiesta: il passo è quante volte di fila è arrivata la stessa.
+  const quali = utenti.map(t => ([...t.matchAll(/Richiesta: (.*)/g)].at(-1) || [])[1]).filter(Boolean);
+  let passo = -1;
+  for (let i = quali.length - 1; i >= 0 && quali[i] === richiesta; i--) passo++;
+  passo = Math.max(passo, 0);
   const chi = /planner of a desktop automation/.test(sistema) ? 'motore' : /Sei Ultron/.test(sistema) ? 'ultron' : 'altro';
   nota(`\n=== ${new Date().toISOString()} ${chi} ${corpo.model} «${richiesta}» passo ${passo}\n${ultimo.slice(-2500)}`);
   const trovata = risposte.find(r => (r.chi || 'ultron') === chi && r.se.test(chi === 'ultron' ? richiesta : ultimo));

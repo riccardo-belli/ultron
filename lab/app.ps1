@@ -1,5 +1,5 @@
 # L'app intera sul desktop vero. Claude Code è quello vero, le risposte le dà «cervello.mjs».
-param([string]$Nome = 'app', [string]$Passi = 'lab/passi-app.json', [string]$Programma = 'target/x86_64-pc-windows-msvc/debug/ultron.exe', [int]$Minuti = 9)
+param([string]$Nome = 'app', [string]$Passi = 'lab/passi-app.json', [string]$Programma = 'target/x86_64-pc-windows-msvc/debug/ultron.exe', [double]$Minuti = 9, [switch]$Mani)
 $ErrorActionPreference = 'Continue'
 $qui = (Get-Location).Path; $e = "$qui/esiti/$Nome"
 New-Item -ItemType Directory $e, "$e/film" -Force | Out-Null
@@ -11,10 +11,18 @@ New-Item "$e/film/film" -ItemType File -Force | Out-Null
 $film = Start-Process powershell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File lab/foto.ps1 -Film `"$e/film`"" -WindowStyle Hidden -PassThru
 $env:ULTRON_MUTO = '1'; $env:ULTRON_SENZA_POSTA = '1'; $env:ULTRON_SI_VEDE = '1'
 $env:ULTRON_PROVA = (Resolve-Path $Passi).Path; $env:ULTRON_PROVA_ESITI = "$e/esiti.jsonl"
+if ($Mani) { $env:ULTRON_PROVA_RESTA = '1' }
 $env:RUST_LOG = 'info,hyper=warn,reqwest=warn,tao=warn,wry=warn'
 $u = Start-Process $Programma -NoNewWindow -PassThru -RedirectStandardOutput "$e/ultron.txt" -RedirectStandardError "$e/ultron.err.txt"; $null = $u.Handle
+if ($Mani) {
+    $env:ULTRON_PROVA_RESTA = $null
+    for ($i = 0; $i -lt 60 -and -not ((Get-Content "$e/esiti.jsonl" -ErrorAction SilentlyContinue) -match '"fine"'); $i++) { Start-Sleep 1 }
+    $m = Start-Process powershell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File lab/mani.ps1 -Dove `"$e`"" -NoNewWindow -PassThru -RedirectStandardError "$e/mani.err.txt" -RedirectStandardOutput "$e/mani.out.txt"; $null = $m.Handle
+    if (-not $m.WaitForExit(150000)) { $m.Kill() }
+    $Minuti = 0.2
+}
 $da = Get-Date
-if (-not $u.WaitForExit($Minuti * 60000)) { "$Nome FERMATO" | Tee-Object -Append esiti/passi.txt; taskkill /T /F /PID $u.Id | Out-Null }
+if (-not $u.WaitForExit([int]($Minuti * 60000))) { "$Nome FERMATO" | Tee-Object -Append esiti/passi.txt; taskkill /T /F /PID $u.Id | Out-Null }
 else { "$Nome uscita $($u.ExitCode) in $([int]((Get-Date) - $da).TotalSeconds) s" | Tee-Object -Append esiti/passi.txt }
 Start-Sleep 1
 "rimasti: " + ((Get-Process ultron, claude, hover* -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name) $($_.Id)" }) -join ', ') | Tee-Object -Append esiti/passi.txt

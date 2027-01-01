@@ -1,0 +1,5 @@
+[{"wav": "lab/voci/blocco.wav", "app": "Notepad", "pausa": 1500},
+ {"wav": "lab/voci/calcolatrice.wav", "app": "Calculator", "pausa": 1500},
+ {"wav": "lab/voci/chi.wav", "pausa": 1500},
+ {"wav": "lab/voci/casa.wav", "pausa": 2500},
+ {"wav": "lab/voci/chiudi.wav", "pausa": 1500}]

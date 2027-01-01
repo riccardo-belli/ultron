@@ -8,7 +8,7 @@ git log --oneline -1 | Out-File esiti/commit.txt
 # Windows 11 si apre sulla schermata della privacy, che copre tutto.
 Get-Process | Where-Object MainWindowTitle | Format-Table Id, Name, MainWindowTitle -AutoSize | Out-File esiti/finestre.txt
 Get-Process WWAHost, CloudExperienceHostBroker, UserOOBEBroker, wsl -ErrorAction SilentlyContinue | Stop-Process -Force
-Get-Process msedge, chrome, firefox, mspaint -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process msedge, chrome, firefox, mspaint, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
 function Passo($nome, $minuti, $file, $argomenti) {
     $da = Get-Date
     $p = Start-Process -FilePath $file -ArgumentList $argomenti -NoNewWindow -PassThru -RedirectStandardOutput "esiti/$nome.txt" -RedirectStandardError "esiti/$nome.err.txt"
@@ -17,10 +17,32 @@ function Passo($nome, $minuti, $file, $argomenti) {
     else { "$nome uscita $($p.ExitCode) in $([int]((Get-Date) - $da).TotalSeconds) s" | Tee-Object -Append esiti/passi.txt }
     Get-Content "esiti/$nome.txt" -Tail 40
 }
+$env:ANTHROPIC_BASE_URL = 'http://127.0.0.1:8787'; $env:CLAUDE_CODE_OAUTH_TOKEN = 'prova'; $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1'
+Passo 'installa-manca' 5 'cmd' '/c call "Installa Ultron.cmd" <nul'
+if (-not (Get-Command claude -ErrorAction SilentlyContinue)) { npm i -g '@anthropic-ai/claude-code' *> esiti/npm.txt }
+Passo 'installa' 60 'cmd' '/c call "Installa Ultron.cmd" <nul'
+Get-ChildItem "$env:LOCALAPPDATA/Ultron/voce" | Format-Table Name, Length | Out-File esiti/voce.txt
+icacls .env | Out-File -Append esiti/voce.txt
+$u = 'target/release/ultron.exe'
+function Pulisci { Get-Process msedge, chrome, firefox, mspaint, notepad, CalculatorApp, win32calc, ultron -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1 }
+./lab/app.ps1 -Nome app -Programma $u
+Pulisci
+./lab/app.ps1 -Nome voce -Passi lab/passi-voce.json -Programma $u
+Pulisci
+./lab/app.ps1 -Nome mani -Passi lab/passi-mani.json -Programma $u -Mani
+Pulisci
+Remove-Item env:ULTRON_PROVA, env:ULTRON_PROVA_ESITI, env:ULTRON_PROVA_RESTA, env:ULTRON_SI_VEDE, env:ULTRON_MUTO, env:ULTRON_SENZA_POSTA -ErrorAction SilentlyContinue
+$cervello = Start-Process node -ArgumentList "lab/cervello.mjs 8787 `"$((Get-Location).Path)/esiti/avvio-cervello.txt`" `"$((Get-Location).Path)/lab/copione.mjs`"" -WindowStyle Hidden -PassThru
+Passo 'avvia' 2 'cmd' '/c call "Avvia Ultron.cmd" <nul'
+Passo 'avvia-due' 2 'cmd' '/c call "Avvia Ultron.cmd" <nul'
+Start-Sleep 5
+Passo 'voci' 4 'powershell' '-NoProfile -ExecutionPolicy Bypass -File lab/voci.ps1'
+Copy-Item "$env:LOCALAPPDATA/Ultron/ultron.log", "$env:LOCALAPPDATA/Ultron/voce-scelta" esiti -ErrorAction SilentlyContinue
+Stop-Process $cervello.Id -Force
+Pulisci
 Passo 'compila' 40 'cargo' "build --target $t -p reflexdesk --example windows_desktop"
 Passo 'schermo' 9 "target/$t/debug/examples/windows_desktop.exe" 'esiti/schermo'
-Get-Process msedge, chrome, firefox, mspaint, notepad, CalculatorApp, win32calc -ErrorAction SilentlyContinue | Stop-Process -Force
-Passo 'compila-app' 40 'cargo' "build --target $t -p ultron"
-./lab/app.ps1
-Passo 'prove-voce' 25 'cargo' "test --target $t -p buadive-core -p buadive-providers -p buadive-voice --no-fail-fast"
-Passo 'prove-app' 25 'cargo' "test --target $t -p ultron --no-fail-fast"
+Pulisci
+Passo 'prove' 40 'cargo' "test --target $t --workspace --no-fail-fast"
+rustup component add clippy *> esiti/clippy-metti.txt
+Passo 'clippy' 25 'cargo' "clippy --target $t --workspace --all-targets"
