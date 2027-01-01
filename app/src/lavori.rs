@@ -1,8 +1,8 @@
 //! Le ricerche lunghe che si fanno in sottofondo mentre si continua a parlare. Il risultato è una
-//! pagina salvata sul Mac, da aprire quando si vuole.
+//! pagina salvata sul computer, da aprire quando si vuole.
 
 use crate::cervello::{self, Trovato};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -118,10 +118,7 @@ pub async fn fai(cartella: &Path, compito: &str) -> Result<Punto> {
 
 /// Apre la pagina nel Chrome che l'utente sta usando.
 pub fn apri(pagina: &Path) -> Result<()> {
-    let chrome = Path::new("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
-    let mut comando = if chrome.exists() { std::process::Command::new(chrome) } else { let mut c = std::process::Command::new("/usr/bin/open"); c.arg("--"); c };
-    comando.arg(pagina).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().context("non riesco ad aprire la pagina")?;
-    Ok(())
+    crate::sistema::apri_nel_browser(pagina.as_os_str())
 }
 
 #[cfg(test)]

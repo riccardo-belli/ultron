@@ -1,14 +1,14 @@
 //! Quello che l'utente e i due assistenti hanno già fatto insieme, un giorno dopo l'altro. Sta in un file
-//! sul Mac, una riga per richiesta, e si cancella a voce o dal centro di controllo.
+//! sul computer, una riga per richiesta, e si cancella a voce o dal centro di controllo.
 
 use crate::italiano::parole;
 use crate::ricordi::somiglia;
+use crate::sistema;
 use anyhow::{Context, Result};
 use buadive_core::italian::plain;
 use chrono::{DateTime, Datelike, Days, Local, NaiveDate, Timelike};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// Quante richieste restano. A cento al giorno sono tre settimane.
@@ -109,12 +109,12 @@ impl Storia {
 
     fn riscrivi(&self) -> Result<()> {
         let nuovo = self.file.with_extension("nuovo");
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&nuovo).context("la storia non si salva")?;
+        let mut f = sistema::privato(std::fs::OpenOptions::new().write(true).create(true).truncate(true)).open(&nuovo).context("la storia non si salva")?;
         for e in &self.episodi {
             writeln!(f, "{}", serde_json::to_string(e)?)?;
         }
         f.sync_all()?;
-        Ok(std::fs::rename(&nuovo, &self.file)?)
+        Ok(sistema::scambia(&nuovo, &self.file)?)
     }
 
     /// Falso quando non va tenuta.
@@ -123,7 +123,7 @@ impl Storia {
             return Ok(false);
         }
         let e = Episodio { richiesta: corto(&e.richiesta, 400), risposta: corto(&e.risposta, 500), ordini: e.ordini.iter().take(8).map(|o| corto(o, 1500)).collect(), ..e };
-        let mut f = std::fs::OpenOptions::new().append(true).create(true).mode(0o600).open(&self.file).context("la storia non si salva")?;
+        let mut f = sistema::privato(std::fs::OpenOptions::new().append(true).create(true)).open(&self.file).context("la storia non si salva")?;
         // Una scrittura sola: un'interruzione non lascia mezza riga attaccata alla prossima.
         f.write_all(format!("{}\n", serde_json::to_string(&e)?).as_bytes())?;
         self.episodi.push(e);
@@ -254,11 +254,11 @@ mod tests {
 
     #[test]
     fn resta_dopo_un_riavvio_e_si_cancella() {
-        use std::os::unix::fs::PermissionsExt;
         let (mut s, file) = piena("resta");
         s.segna(episodio(alle(31, 10), "Scrivi la password Pippo99 nel campo", "Fatto.", &[])).unwrap();
         assert!(!std::fs::read_to_string(&file).unwrap().contains("Pippo99"));
-        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&file).unwrap().permissions()) & 0o777, 0o600);
         writeln!(std::fs::OpenOptions::new().append(true).open(&file).unwrap(), "{{rotta").unwrap();
         let mut s = Storia::apri(&file);
         assert_eq!(s.episodi.len(), 5);

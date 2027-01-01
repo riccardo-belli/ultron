@@ -234,7 +234,7 @@ pub fn sullo_schermo(finestra: &Rect, (x, y): (f64, f64)) -> (f64, f64) {
 pub fn app_delicata(app: &str) -> bool {
     let app = app.to_lowercase();
     reflexdesk::navigation::is_browser(&app) || ["chrome", "safari", "firefox", "arc", "edge", "brave", "opera", "vivaldi", "terminal", "terminale", "iterm", "warp", "ghostty", "kitty", "alacritty", "wezterm", "hyper", "code", "cursor", "windsurf", "zed", "xcode",
-        "whatsapp", "messaggi", "messages", "telegram", "slack", "discord", "teams", "mail", "outlook", "signal", "messenger", "skype", "spark", "superhuman", "thunderbird", "beeper", "facetime", "zoom", "finder", "impostazioni", "settings", "installer", "installazione", "keychain", "password", "1password", "bitwarden",
+        "whatsapp", "messaggi", "messages", "telegram", "slack", "discord", "teams", "mail", "outlook", "signal", "messenger", "skype", "spark", "superhuman", "thunderbird", "beeper", "facetime", "zoom", "finder", "explorer", "store", "powershell", "pwsh", "cmd", "prompt", "registry", "impostazioni", "settings", "installer", "installazione", "keychain", "password", "1password", "bitwarden",
         "app store", "wallet", "foto", "photos", "calendar", "calendario", "contatti", "contacts", "promemoria", "reminders"].iter().any(|n| app == *n || app.split(' ').any(|p| p == *n))
 }
 
@@ -311,10 +311,10 @@ mod tests {
 
     #[test]
     fn nei_browser_e_nelle_chat_niente_gesti_alla_cieca() {
-        for si in ["Google Chrome", "WhatsApp", "Terminal", "Finder", "Mail", "System Settings", "Visual Studio Code"] {
+        for si in ["Google Chrome", "WhatsApp", "Terminal", "Finder", "Mail", "System Settings", "Visual Studio Code", "File Explorer", "Windows PowerShell", "Microsoft Store"] {
             assert!(app_delicata(si), "{si}");
         }
-        for no in ["Paintbrush", "Blender", "Freeform"] {
+        for no in ["Paintbrush", "Paint", "Blender", "Freeform"] {
             assert!(!app_delicata(no) && app_da_disegno(no), "{no}");
         }
     }

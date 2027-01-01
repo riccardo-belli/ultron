@@ -40,3 +40,18 @@ pub use steerer::{
 pub use vad::SimpleVad;
 
 pub use steerer::next_session;
+
+/// The sound devices of this computer. Always ask here and never `cpal`.
+///
+/// On Windows `cpal` keeps one COM object for the whole process and lets go of COM when a thread that used
+/// it ends. After the last one Windows unloads the library behind that object, and the next call crashes.
+pub(crate) fn sound_host() -> cpal::Host {
+    #[cfg(windows)]
+    {
+        static KEPT: std::sync::Once = std::sync::Once::new();
+        KEPT.call_once(|| {
+            let _ = unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() };
+        });
+    }
+    cpal::default_host()
+}

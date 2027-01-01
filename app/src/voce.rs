@@ -1,4 +1,4 @@
-//! Ascolto sul Mac e voce di Fish Audio. Le frasi vanno in coda: la seconda si scarica mentre si
+//! Ascolto sul computer e voce di Fish Audio. Le frasi vanno in coda: la seconda si scarica mentre si
 //! sente la prima, così fra una e l'altra non c'è silenzio.
 
 use anyhow::Result;
@@ -72,6 +72,7 @@ fn impostazioni(cartella: &Path) -> AppConfig {
     AppConfig {
         fish_api_key: CHIAVE.get().cloned().unwrap_or_default(),
         fish_voice_ultron: voce,
+        voice_samples_dir: cartella.join("voci"),
         fish_model: match std::env::var("ULTRON_VOCE_MODELLO").as_deref() {
             Ok(FISH_MODEL_DRAMA) => FISH_MODEL_DRAMA,
             Ok(FISH_MODEL_FREE) => FISH_MODEL_FREE,
@@ -128,9 +129,7 @@ impl Voce {
             None => VoiceEngine::start(cfg.voice.clone(), eventi.clone()),
         };
         // I nomi delle app installate aiutano a correggere quello che il microfono sente male.
-        let app = std::fs::read_dir("/Applications").into_iter().flatten().flatten()
-            .filter_map(|f| f.file_name().to_str()?.strip_suffix(".app").map(str::to_owned)).collect();
-        ascolto.corrector().set_installed_apps(app);
+        ascolto.corrector().set_installed_apps(crate::sistema::app_installate());
         let speaker = FishSpeaker::new(ascolto.speech_guard().clone());
         let (coda, mut arrivi) = mpsc::unbounded_channel::<Battuta>();
         let voce = Self {

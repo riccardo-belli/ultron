@@ -61,23 +61,39 @@ const FISSI: &[(&str, &str, &str)] = &[
     ("scroll to the bottom", "scroll to the bottom", "Vado in fondo."),
 ];
 
-/// App del Mac chiamate in italiano o per abbreviazione: nome detto, nome vero, nome da leggere.
+/// App chiamate in italiano o per abbreviazione: nome detto, nome vero, nome da leggere.
 const APP: &[(&str, &str, &str)] = &[
     ("chrome", "Google Chrome", "Chrome"),
     ("google chrome", "Google Chrome", "Chrome"),
     ("crome", "Google Chrome", "Chrome"),
     ("krome", "Google Chrome", "Chrome"),
     ("browser", "Google Chrome", "Chrome"),
+    ("calcolatrice", "Calculator", "la calcolatrice"),
+    ("foto", "Photos", "Foto"),
+    ("impostazioni", "System Settings", "Impostazioni"),
+    ("impostazioni di sistema", "System Settings", "Impostazioni"),
+    ("preferenze", "System Settings", "Impostazioni"),
+    ("word", "Microsoft Word", "Word"),
+    ("excel", "Microsoft Excel", "Excel"),
+    ("powerpoint", "Microsoft PowerPoint", "PowerPoint"),
+    ("teams", "Microsoft Teams", "Teams"),
+    ("whatsapp", "WhatsApp", "WhatsApp"),
+    ("vs code", "Visual Studio Code", "Visual Studio Code"),
+    ("visual studio", "Visual Studio Code", "Visual Studio Code"),
+    ("chat gpt", "ChatGPT", "ChatGPT"),
+    ("cloud", "Claude", "Claude"),
+];
+
+#[cfg(target_os = "macos")]
+const APP_DI_QUI: &[(&str, &str, &str)] = &[
     ("safari", "Safari", "Safari"),
     ("note", "Notes", "Note"),
     ("le note", "Notes", "Note"),
     ("calendario", "Calendar", "Calendario"),
-    ("calcolatrice", "Calculator", "la calcolatrice"),
     ("mail", "Mail", "Mail"),
     ("posta", "Mail", "Mail"),
     ("la posta", "Mail", "Mail"),
     ("messaggi", "Messages", "Messaggi"),
-    ("foto", "Photos", "Foto"),
     ("musica", "Music", "Musica"),
     ("promemoria", "Reminders", "Promemoria"),
     ("mappe", "Maps", "Mappe"),
@@ -89,21 +105,42 @@ const APP: &[(&str, &str, &str)] = &[
     ("libri", "Books", "Libri"),
     ("finder", "Finder", "il Finder"),
     ("file explorer", "Finder", "il Finder"),
-    ("impostazioni", "System Settings", "Impostazioni"),
-    ("impostazioni di sistema", "System Settings", "Impostazioni"),
-    ("preferenze", "System Settings", "Impostazioni"),
     ("terminale", "Terminal", "il Terminale"),
     ("app store", "App Store", "App Store"),
-    ("word", "Microsoft Word", "Word"),
-    ("excel", "Microsoft Excel", "Excel"),
-    ("powerpoint", "Microsoft PowerPoint", "PowerPoint"),
-    ("teams", "Microsoft Teams", "Teams"),
-    ("whatsapp", "WhatsApp", "WhatsApp"),
-    ("vs code", "Visual Studio Code", "Visual Studio Code"),
-    ("visual studio", "Visual Studio Code", "Visual Studio Code"),
-    ("chat gpt", "ChatGPT", "ChatGPT"),
-    ("cloud", "Claude", "Claude"),
 ];
+
+/// Quelle che mancano qui si trovano nel menu Start con il loro nome: «Orologio», «Meteo», «Mappe». Due righe
+/// con lo stesso nome detto: vale la prima installata.
+#[cfg(any(windows, test))]
+const APP_DI_WINDOWS: &[(&str, &str, &str)] = &[
+    ("browser", "Microsoft Edge", "Edge"),
+    ("edge", "Microsoft Edge", "Edge"),
+    ("safari", "Microsoft Edge", "Edge"),
+    ("note", "Notepad", "Blocco note"),
+    ("le note", "Notepad", "Blocco note"),
+    ("blocco note", "Notepad", "Blocco note"),
+    ("il blocco note", "Notepad", "Blocco note"),
+    ("paint", "Paint", "Paint"),
+    ("paintbrush", "Paint", "Paint"),
+    ("esplora file", "File Explorer", "Esplora file"),
+    ("esplora risorse", "File Explorer", "Esplora file"),
+    ("file explorer", "File Explorer", "Esplora file"),
+    ("finder", "File Explorer", "Esplora file"),
+    ("terminale", "Windows Terminal", "il Terminale"),
+    ("gestione attivita", "Task Manager", "Gestione attività"),
+    ("impostazioni di windows", "System Settings", "Impostazioni"),
+    ("mail", "Microsoft Outlook", "Outlook"),
+    ("posta", "Microsoft Outlook", "Outlook"),
+    ("la posta", "Microsoft Outlook", "Outlook"),
+    ("store", "Microsoft Store", "Microsoft Store"),
+    ("app store", "Microsoft Store", "Microsoft Store"),
+];
+#[cfg(windows)]
+use APP_DI_WINDOWS as APP_DI_QUI;
+
+fn app_dette(nome: &str) -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str)> {
+    APP.iter().chain(APP_DI_QUI).filter(move |(chiave, ..)| *chiave == nome)
+}
 
 /// Siti chiamati per nome: nome detto, indirizzo, nome da leggere.
 const SITI: &[(&str, &str, &str)] = &[
@@ -183,10 +220,8 @@ fn cerca_youtube(cosa: &str) -> Subito {
 fn apri(nome: &str, verbo: &str) -> Option<Subito> {
     let nome = nome.trim().trim_end_matches('.');
     // L'app installata vince sul sito con lo stesso nome.
-    let installata = |vero: &str| reflexdesk::navigation::installed_application(vero);
-    if let Some((_, vero, detto)) = APP.iter().find(|(chiave, ..)| *chiave == nome)
-        && let Some(vero) = installata(vero)
-    {
+    let installata = crate::sistema::installata;
+    if let Some((vero, detto)) = app_dette(nome).find_map(|(_, vero, detto)| Some((installata(vero)?, detto))) {
         return Some(Subito::ordine(format!("open {vero}"), format!("{verbo} {detto}.")));
     }
     if let Some((_, cartella, detto)) = CARTELLE.iter().find(|(chiave, ..)| *chiave == nome) {
@@ -446,7 +481,7 @@ pub fn delicato(etichetta: &str, passo: &str, app: &str, sito: &str) -> Option<&
     let basso = etichetta.to_lowercase();
     let invio = basso.ends_with(" and press enter") || ["shortcut enter", "shortcut return", "press enter", "press return"].contains(&basso.as_str()) || passo.starts_with("Press Enter");
     let scrive = basso.starts_with("type in ");
-    if e(&["terminal", "iterm", "warp", "ghostty", "kitty", "hyper", "alacritty", "wezterm"]) && (invio || scrive || basso == "shortcut paste") || invio && (e(&["cursor", "windsurf", "zed", "visual studio"]) || app == "code") {
+    if e(&["terminal", "iterm", "warp", "ghostty", "kitty", "hyper", "alacritty", "wezterm", "powershell", "pwsh", "command prompt", "prompt dei comandi"]) && (invio || scrive || basso == "shortcut paste") || invio && (e(&["cursor", "windsurf", "zed", "visual studio"]) || app == "code") {
         return Some(COMANDA);
     }
     if invio {
@@ -482,7 +517,7 @@ pub fn app_che_manca(ordine: &str) -> Option<&str> {
     let nome = ordine.strip_prefix("open ").or_else(|| ordine.strip_prefix("Open "))?.trim();
     let nome = nome.strip_prefix("app ").unwrap_or(nome).trim_matches(['"', '.']);
     let uno = !nome.is_empty() && nome.split(' ').count() <= 3 && !nome.contains(['.', '"', ',', '/', ':']) && !nome.starts_with("the ") && !nome.contains(" and ");
-    (uno && reflexdesk::navigation::installed_application(nome).is_none()).then_some(nome)
+    (uno && crate::sistema::installata(nome).is_none()).then_some(nome)
 }
 
 const NUMERI: [&str; 10] = ["primo", "secondo", "terzo", "quarto", "quinto", "sesto", "settimo", "ottavo", "nono", "decimo"];
@@ -861,10 +896,10 @@ pub fn dei_download(detto: &str) -> Option<Scaricati> {
     if dopo.iter().any(|p| ["apri", "aprimi", "aprilo", "aprila", "aprire", "mandalo", "mandala", "mandami", "mandamelo", "invialo", "inviala", "invia", "leggilo", "leggila", "stampa", "stampalo", "dammi", "prendi", "scegli", "clicchi", "chiudi", "caricalo", "carica", "allegalo", "allega", "scrivi", "passa"].contains(p)) {
         return None;
     }
-    let posto = ha(&["finder", "cartella"]);
+    let posto = ha(&["finder", "esplora", "cartella"]);
     // Una parola che non parla di aprire la cartella vuol dire che c'è da fare altro: «fai pulizia nei download».
     let stato_detto = ["a che punto", "quanto manca", "ha finito", "hanno finito", "e finito", "come va", "come sta", "sta andando", "e arrivato"].iter().any(|v| testo.contains(v));
-    if !stato_detto && !parole.iter().all(|p| ["vai", "apri", "guarda", "fai", "portami", "torna", "controlla", "andiamo", "mostra", "vedere", "sul", "sulla", "sui", "nei", "nel", "nella", "in", "su", "i", "il", "la", "le", "lo", "ai", "alla", "al", "a", "di", "del", "della", "dei", "mio", "miei", "mac", "e", "finder", "sezione", "cartella", "file", "poi",
+    if !stato_detto && !parole.iter().all(|p| ["vai", "apri", "guarda", "fai", "portami", "torna", "controlla", "andiamo", "mostra", "vedere", "sul", "sulla", "sui", "nei", "nel", "nella", "in", "su", "i", "il", "la", "le", "lo", "ai", "alla", "al", "a", "di", "del", "della", "dei", "mio", "miei", "mac", "pc", "computer", "e", "finder", "esplora", "sezione", "cartella", "file", "poi",
         "download", "downloads", "scaricati", "per", "favore", "ora", "adesso", "grazie", "un", "attimo", "po", "pure", "che", "ho"].contains(p)) {
         return None;
     }
@@ -994,13 +1029,13 @@ pub fn chiudi_finestre(detto: &str) -> Option<Chiusura> {
     let testo = ["", " per favore", " grazie", " adesso", " ora"].iter().filter_map(|c| testo.strip_suffix(c)).min_by_key(|t| t.len()).unwrap_or(&testo);
     let testo = ["mi riesci a ", "riesci a ", "mi puoi ", "mi "].iter().find_map(|c| testo.strip_prefix(c)).unwrap_or(testo);
     // «Mi chiedi WhatsApp?»: davanti al nome di un'app è «chiudi» sentito male.
-    let male = ["chiedi ", "chiedere ", "chiedimi ", "chiedermi "].iter().find_map(|v| testo.strip_prefix(v)).filter(|r| APP.iter().any(|(chiave, ..)| chiave == r));
+    let male = ["chiedi ", "chiedere ", "chiedimi ", "chiedermi "].iter().find_map(|v| testo.strip_prefix(v)).filter(|r| app_dette(r).next().is_some());
     let resto = male.or_else(|| ["chiudi ", "chiudimi ", "chiudere ", "chiudermi "].iter().find_map(|v| testo.strip_prefix(v)))?;
     let di = |r: &str| ["del ", "della ", "dell ", "dello ", "dei ", "di ", "su ", "sul "].iter().find_map(|v| r.strip_prefix(v)).map(str::to_owned);
     let conosciuta = |nome: &str| -> Option<String> {
         let nome = ["il ", "la ", "lo ", "l ", "i ", "le ", "l app ", "l applicazione "].iter().filter_map(|a| nome.strip_prefix(a)).min_by_key(|n| n.len()).unwrap_or(nome);
         let nome = if nome == "terminali" { "terminale" } else { nome };
-        let nota = APP.iter().any(|(chiave, ..)| *chiave == nome) || (nome.split(' ').count() <= 3 && reflexdesk::navigation::installed_application(nome).is_some());
+        let nota = app_dette(nome).next().is_some() || (nome.split(' ').count() <= 3 && crate::sistema::installata(nome).is_some());
         nota.then(|| nome.to_owned())
     };
     if ["la finestra", "questa finestra", "finestra", "la finestra davanti", "quella finestra"].contains(&resto) {
@@ -1017,9 +1052,8 @@ pub fn chiudi_finestre(detto: &str) -> Option<Chiusura> {
 /// La finestra di quell'app, comunque la si chiami: «terminale» e «Terminal», «chrome» e «Google Chrome».
 pub fn stessa_app(finestra: &str, nome: &str) -> bool {
     let (finestra, nome) = (plain(finestra), plain(nome));
-    let vero = APP.iter().find(|(chiave, ..)| *chiave == nome);
-    let nomi = [Some(nome.clone()), vero.map(|(_, v, _)| plain(v)), vero.map(|(_, _, d)| plain(d).trim_start_matches("il ").trim_start_matches("la ").to_owned())];
-    !nome.is_empty() && nomi.iter().flatten().any(|n| *n == finestra || finestra.split(' ').next_back() == Some(n.as_str()))
+    let nomi = app_dette(&nome).flat_map(|(_, v, d)| [plain(v), plain(d).trim_start_matches("il ").trim_start_matches("la ").to_owned()]).chain([nome.clone()]);
+    !nome.is_empty() && nomi.into_iter().any(|n| n == finestra || finestra.split(' ').next_back() == Some(n.as_str()))
 }
 
 /// «Chiuditi, Ultron»: la barra sparisce.
@@ -1460,12 +1494,22 @@ pub fn problema(inglese: &str) -> Option<String> {
         ("front visible", "Non c'è nessuna finestra davanti."),
         ("focus a desktop window", "Non c'è nessuna finestra davanti."),
     ].into_iter().find(|(chiave, _)| t.contains(chiave)).map(|(_, frase)| frase)?;
-    Some(frase.to_owned())
+    Some(crate::sistema::adatta(frase))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn le_app_di_windows_hanno_i_loro_nomi() {
+        let trova = |detto: &str| APP.iter().chain(APP_DI_WINDOWS).filter(|(chiave, ..)| *chiave == detto).map(|(_, vero, _)| *vero).collect::<Vec<_>>();
+        for (detto, veri) in [("browser", &["Google Chrome", "Microsoft Edge"][..]), ("paintbrush", &["Paint"]), ("finder", &["File Explorer"]), ("blocco note", &["Notepad"]), ("calcolatrice", &["Calculator"]), ("impostazioni", &["System Settings"]), ("posta", &["Microsoft Outlook"])] {
+            assert_eq!(trova(detto), veri, "{detto}");
+        }
+        // Una chiave si confronta con il testo ripulito: senza accenti e in minuscolo.
+        assert!(APP.iter().chain(APP_DI_WINDOWS).all(|(chiave, ..)| plain(chiave) == *chiave));
+    }
 
     #[test]
     fn rifiutare_non_vuol_dire_abbonarsi() {
@@ -1785,7 +1829,7 @@ mod tests {
         ] {
             assert_eq!(chiudi_finestre(detto), atteso, "{detto}");
         }
-        assert!(stessa_app("Google Chrome", "chrome") && stessa_app("Terminal", "terminale") && stessa_app("Terminale", "terminale") && stessa_app("Finder", "finder") && !stessa_app("Finder", "chrome"));
+        assert!(stessa_app(if cfg!(windows) { "Windows Terminal" } else { "Terminal" }, "terminale") && stessa_app("Google Chrome", "chrome") && stessa_app("Terminale", "terminale") && stessa_app("Finder", "finder") && !stessa_app("Finder", "chrome"));
         assert!(["Chiuditi, Ultron!", "Chiuditi", "Ok, puoi andare", "Ultron, spegniti"].iter().all(|d| si_chiude(d)) && ["Chiudi la finestra", "Vai su Google", "Vai", "Puoi andare su YouTube"].iter().all(|d| !si_chiude(d)));
     }
 
@@ -1875,8 +1919,16 @@ mod tests {
             ("Apri Google Chrome", "open Google Chrome"),
             ("Vai su Gmail", "go to https://mail.google.com/"),
             ("Vai su repubblica.it", "go to https://repubblica.it"),
+            #[cfg(target_os = "macos")]
             ("Apri le note", "open Notes"),
+            #[cfg(target_os = "macos")]
             ("Apri il calendario", "open Calendar"),
+            #[cfg(windows)]
+            ("Apri il blocco note", "open Notepad"),
+            #[cfg(windows)]
+            ("Apri la calcolatrice", "open Calculator"),
+            #[cfg(windows)]
+            ("Apri esplora file", "open File Explorer"),
             ("Apri i download", "cartella Downloads"),
             ("Torna indietro", "go back"),
             ("Scorri in giù", "scroll down"),

@@ -611,7 +611,8 @@ pub fn sheet(jpeg: &str) -> Option<(Rect, bool)> {
         }
         let lines = (t..b).flat_map(|r| (l..e).map(move |c| r * columns + c)).filter(|&at| !white[at]).count();
         if lines * 4 <= size {
-            (left, top, right, bottom, used) = (l, t, e, b, true);
+            // Paint draws its own pointer on the sheet: a mark of a few cells is not a drawing.
+            (left, top, right, bottom, used) = (l, t, e, b, lines > 6);
         }
     }
     let (sx, sy) = (100. / columns as f64, 100. / rows as f64);
