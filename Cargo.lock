@@ -438,6 +438,7 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -457,6 +458,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "windows 0.62.2",
 ]
 
 [[package]]
