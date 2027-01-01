@@ -959,10 +959,8 @@ impl Regia {
         tokio::spawn(async move {
             let da = Instant::now();
             let mut r = Resoconto { richiesta: testo.clone(), ..Resoconto::default() };
-            let domanda = format!(
-                "{}{}\nStai costruendo in Blender quello che ti hanno chiesto prima e il lavoro va avanti da solo: non dire che è finito. Rispondi a questa domanda con un DI e basta, niente FAI e niente GUARDA.\nRichiesta: {testo}",
-                regia.contesto(&testo).await, regia.umore(&testo)
-            );
+            let lavoro = if testo.to_lowercase().contains("punto") { "Blender sta ancora costruendo quello che ti hanno chiesto prima: di' questo." } else { "Rispondi solo alla domanda: di Blender e di quello che stai facendo non parlare." };
+            let domanda = format!("{}{}\n{lavoro} Scrivi un DI e basta, niente FAI e niente GUARDA.\nRichiesta: {testo}", regia.contesto(&testo).await, regia.umore(&testo));
             let ricordo = regia.ricordo();
             let (righe, mut arrivi) = mpsc::unbounded_channel();
             let ascolta = async {
