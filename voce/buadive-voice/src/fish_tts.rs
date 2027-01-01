@@ -1,16 +1,22 @@
 //! The assistant's Italian voice: Fish Audio S3 Pro, played so that a stop silences it at once.
+//!
+//! A Mac plays MP3 with `afplay`. Elsewhere the phrases come as WAV and `output` plays them. The voice is
+//! one of Fish Audio or a recording on this computer: see `samples`.
+use crate::output::{self, Output, Sound};
+use crate::samples::{SampleVoice, VoiceChoice, load_sample_voice};
 use crate::speech_out::{SpeechFeedbackGuard, StopSpeech};
-use anyhow::{anyhow, bail, Context, Result};
+#[cfg(unix)]
+use anyhow::Context;
+use anyhow::{anyhow, bail, Result};
 use buadive_core::{AppConfig, VoiceProfile, FISH_MODEL_DRAMA, FISH_MODEL_FREE};
 use parking_lot::Mutex;
-use reqwest::header::{HeaderValue, AUTHORIZATION};
+use reqwest::header::{HeaderValue, AUTHORIZATION, CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::fs::File;
-use std::io;
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
+#[cfg(unix)]
+use std::{fs::File, io, process::{Child, Command, Stdio}};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
@@ -25,6 +31,11 @@ pub static MUTA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 
 /// How often to check whether the player has finished. A stop does not wait for this.
 const POLL: Duration = Duration::from_millis(15);
+
+/// What the player of this system takes, and how many bytes of it make a millisecond: 128 kbps, or
+/// 44.1 kHz with 16 bits.
+const FORMAT: &str = if cfg!(target_os = "macos") { "mp3" } else { "wav" };
+const BYTES_PER_MS: u64 = if cfg!(target_os = "macos") { 16 } else { 88 };
 
 /// What the voice has used since the app started. Requests stopped halfway are not counted.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -45,7 +56,7 @@ pub struct FishUsageStats {
     pub last_profile: VoiceProfile,
 }
 
-/// One spoken text as MP3.
+/// One spoken text, as MP3 on a Mac and as WAV elsewhere.
 #[derive(Debug, Clone)]
 pub struct FishClip {
     pub audio: Vec<u8>,
@@ -93,6 +104,11 @@ pub fn is_mp3(bytes: &[u8]) -> bool {
     }
 }
 
+/// The sound asked for and not, say, an error sent as if all went well.
+fn is_audio(bytes: &[u8]) -> bool {
+    if FORMAT == "mp3" { is_mp3(bytes) } else { output::is_wav(bytes) }
+}
+
 #[derive(Serialize)]
 struct TtsBody<'a> {
     text: Cow<'a, str>,
@@ -105,6 +121,8 @@ struct TtsBody<'a> {
 /// A checked request. Making one costs nothing and reports what the user has to fix.
 struct SpeechRequest<'a> {
     body: TtsBody<'a>,
+    /// The recording to speak like, in place of a voice of Fish Audio.
+    sample: Option<Arc<SampleVoice>>,
     model: &'static str,
     profile: VoiceProfile,
     key: String,
@@ -129,10 +147,15 @@ impl<'a> SpeechRequest<'a> {
         if text.len() > limit {
             bail!("Testo troppo lungo da leggere: {} KB su un massimo di {} KB.", text.len().div_ceil(1024), limit / 1024);
         }
-        let reference_id = cfg.fish_voice_id(profile);
+        let chosen = cfg.fish_voice_id(profile);
+        let (reference_id, sample) = match VoiceChoice::parse(chosen.unwrap_or_default())? {
+            VoiceChoice::Sample(name) => (None, Some(load_sample_voice(&cfg.voice_samples_dir, &name)?)),
+            _ => (chosen, None),
+        };
         Ok(Self {
             // A phrase is played once it has all arrived, and then "normal", the best quality, takes as long as "low".
-            body: TtsBody { text, format: "mp3", latency: "normal", reference_id },
+            body: TtsBody { text, format: FORMAT, latency: "normal", reference_id },
+            sample,
             model,
             profile,
             key,
@@ -142,7 +165,10 @@ impl<'a> SpeechRequest<'a> {
 
     /// The same words in the same voice, whatever the key.
     fn id(&self) -> u64 {
-        let voice = self.body.reference_id.unwrap_or_default();
+        let voice = match &self.sample {
+            Some(sample) => Cow::Owned(format!("{:016x}", sample.id)),
+            None => Cow::Borrowed(self.body.reference_id.unwrap_or_default()),
+        };
         buadive_core::fnv1a_64(format!("{}\n{voice}\n{}", self.model, self.body.text).as_bytes())
     }
 
@@ -173,6 +199,10 @@ impl<'a> SpeechRequest<'a> {
         let message: String = message.replace(&self.key, "***").chars().take(200).collect();
         match status {
             400 if message.contains("no speakable content") => NOTHING_TO_READ.into(),
+            400 if message.contains("Reference Audio") => format!(
+                "Fish Audio non riesce a usare il campione della voce {}. Rifallo in mp3, con 10-30 secondi di parlato.",
+                self.sample.as_ref().map_or(self.profile.label(), |sample| &sample.name)
+            ),
             400 if message.contains("Reference not found") => format!(
                 "Fish Audio non trova la voce {}. Scegline una da «Scegli la voce».",
                 self.profile.label()
@@ -303,10 +333,15 @@ fn network_error(e: reqwest::Error) -> anyhow::Error {
     anyhow::Error::new(e.without_url()).context(message)
 }
 
-/// A program that plays the audio file it gets as standard input.
-struct Player {
-    program: &'static str,
-    args: &'static [&'static str],
+/// What makes the sound. `Program` takes the audio file as standard input.
+enum Player {
+    #[cfg(unix)]
+    Program { program: &'static str, args: &'static [&'static str] },
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    Line(Output),
+    /// Goes on for this long, whatever it is given, and then fails if it has a reason.
+    #[cfg(all(test, not(unix)))]
+    Scripted(Duration, Option<&'static str>),
 }
 
 /// How loud the voice is, from 10 to 100, apart from the volume of the computer.
@@ -319,27 +354,87 @@ pub fn change_loudness(by: i32) -> u32 {
     next
 }
 
-fn system_player() -> Option<Player> {
-    // ULTRON_MUTO plays every phrase in real time without a sound, for tests at night.
-    let args: &[&str] = if MUTA.load(std::sync::atomic::Ordering::SeqCst) || std::env::var_os("ULTRON_MUTO").is_some() { &["-v", "0", "/dev/stdin"] } else { &["/dev/stdin"] };
-    cfg!(target_os = "macos").then_some(Player { program: "/usr/bin/afplay", args })
+/// ULTRON_MUTO plays every phrase in real time without a sound, for tests at night.
+fn is_muted() -> bool {
+    MUTA.load(std::sync::atomic::Ordering::SeqCst) || std::env::var_os("ULTRON_MUTO").is_some()
+}
+
+fn system_player() -> Player {
+    #[cfg(target_os = "macos")]
+    return Player::Program { program: "/usr/bin/afplay", args: &["/dev/stdin"] };
+    #[cfg(not(target_os = "macos"))]
+    Player::Line(Output::default())
 }
 
 impl Player {
-    fn start(&self, audio: &[u8]) -> Result<Child> {
-        let clip = unnamed_file(audio).context("Impossibile preparare l'audio da riprodurre.")?;
-        let loudness = LOUDNESS.load(std::sync::atomic::Ordering::Relaxed);
-        let quieter = (loudness < 100 && self.args == ["/dev/stdin"]).then(|| format!("{:.2}", f64::from(loudness) / 100.0));
-        Command::new(self.program)
-            .args(quieter.iter().flat_map(|v| ["-v", v.as_str()]))
-            .args(self.args)
-            // The API key may be in our environment.
-            .env_clear()
-            .stdin(clip)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .context("Impossibile avviare la riproduzione audio.")
+    fn start(&self, audio: &[u8]) -> Result<Playback> {
+        let loudness = if is_muted() { 0. } else { f64::from(LOUDNESS.load(std::sync::atomic::Ordering::Relaxed)) / 100. };
+        match self {
+            #[cfg(unix)]
+            Self::Program { program, args } => {
+                let clip = unnamed_file(audio).context("Impossibile preparare l'audio da riprodurre.")?;
+                let quieter = (loudness < 1. && args.contains(&"/dev/stdin")).then(|| format!("{loudness:.2}"));
+                Command::new(program)
+                    .args(quieter.iter().flat_map(|v| ["-v", v.as_str()]))
+                    .args(*args)
+                    // The API key may be in our environment.
+                    .env_clear()
+                    .stdin(clip)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .map(Playback::Program)
+                    .context("Impossibile avviare la riproduzione audio.")
+            }
+            Self::Line(_) if loudness == 0. => Output::silent(audio).map(Playback::Line),
+            Self::Line(output) => output.start(audio, loudness as f32).map(Playback::Line),
+            #[cfg(all(test, not(unix)))]
+            Self::Scripted(length, failure) => Ok(Playback::Scripted(Instant::now() + *length, *failure, Arc::default())),
+        }
+    }
+}
+
+/// A phrase that is being heard.
+enum Playback {
+    #[cfg(unix)]
+    Program(Child),
+    Line(Sound),
+    #[cfg(all(test, not(unix)))]
+    Scripted(Instant, Option<&'static str>, Arc<std::sync::atomic::AtomicBool>),
+}
+
+impl Playback {
+    /// Ends the sound within a few milliseconds. A program is gone when this returns.
+    fn stop(&mut self) {
+        match self {
+            #[cfg(unix)]
+            Self::Program(player) => {
+                let _ = player.kill();
+                let _ = player.wait();
+            }
+            Self::Line(sound) => sound.stop(),
+            #[cfg(all(test, not(unix)))]
+            Self::Scripted(_, _, stopped) => stopped.store(true, std::sync::atomic::Ordering::SeqCst),
+        }
+    }
+
+    /// `None` while it goes on, then how it ended.
+    fn finished(&mut self) -> Option<Result<()>> {
+        match self {
+            #[cfg(unix)]
+            Self::Program(player) => match player.try_wait() {
+                Ok(None) => None,
+                Ok(Some(status)) if status.success() => Some(Ok(())),
+                Ok(Some(status)) => Some(Err(anyhow!("Riproduzione audio non riuscita ({status})."))),
+                Err(error) => Some(Err(anyhow::Error::new(error).context("Riproduzione audio non riuscita."))),
+            },
+            Self::Line(sound) => sound.finished(),
+            #[cfg(all(test, not(unix)))]
+            Self::Scripted(end, failure, _) => (Instant::now() >= *end).then(|| match failure {
+                Some(failure) => Err(anyhow!("Riproduzione audio non riuscita ({failure}).")),
+                None => Ok(()),
+            }),
+        }
     }
 }
 
@@ -360,11 +455,6 @@ fn unnamed_file(audio: &[u8]) -> io::Result<File> {
     Ok(file)
 }
 
-#[cfg(not(unix))]
-fn unnamed_file(_audio: &[u8]) -> io::Result<File> {
-    Err(io::ErrorKind::Unsupported.into())
-}
-
 /// The phrase being synthesized or played. Whoever takes it out of `Turns` decides how it ends.
 struct Current {
     id: u64,
@@ -373,7 +463,7 @@ struct Current {
 }
 
 struct Playing {
-    player: Child,
+    player: Playback,
     /// Id of this voice in the guard.
     voice: u64,
 }
@@ -388,7 +478,7 @@ struct Turns {
 struct Inner {
     http: Result<reqwest::Client, String>,
     endpoint: String,
-    player: Option<Player>,
+    player: Player,
     guard: SpeechFeedbackGuard,
     stats: Mutex<FishUsageStats>,
     turns: Mutex<Turns>,
@@ -397,10 +487,6 @@ struct Inner {
 }
 
 impl Inner {
-    fn player(&self) -> Result<&Player> {
-        self.player.as_ref().ok_or_else(|| anyhow!("La riproduzione della voce è disponibile solo su macOS."))
-    }
-
     fn begin(self: &Arc<Self>) -> Turn {
         let (end, ended) = watch::channel(None);
         let mut turns = self.turns.lock();
@@ -413,11 +499,10 @@ impl Inner {
         Turn { inner: Arc::clone(self), id, ended }
     }
 
-    /// The player is gone when this returns, a few milliseconds after the call.
+    /// The sound is over when this returns, a few milliseconds after the call.
     fn end(&self, current: Current, outcome: SpeakOutcome) {
         if let Some(Playing { mut player, voice }) = current.playing {
-            let _ = player.kill();
-            let _ = player.wait();
+            player.stop();
             self.guard.end_voice(voice);
         }
         current.end.send_replace(Some(outcome));
@@ -451,13 +536,13 @@ impl Turn {
 
     /// Plays one piece of the phrase. The phrase is over after the `last` one.
     async fn play(&mut self, audio: &[u8], spoken: &str, last: bool) -> Result<SpeakOutcome> {
-        let player = self.inner.player()?.start(audio)?;
+        let player = self.inner.player.start(audio)?;
         if !self.hold(player, spoken) {
             return Ok(self.ended().await);
         }
-        // Twice the length at the 128 kbps we get, plus the start: a player that hangs must not
+        // Twice the length, plus the start: a player that hangs must not
         // leave the microphone waiting for the end of our voice.
-        let limit = Duration::from_millis(audio.len() as u64 / 8) + Duration::from_secs(10);
+        let limit = Duration::from_millis(audio.len() as u64 * 2 / BYTES_PER_MS) + Duration::from_secs(10);
         let started = Instant::now();
         loop {
             tokio::select! {
@@ -468,39 +553,36 @@ impl Turn {
             match self.finished(last) {
                 None if started.elapsed() > limit => bail!("La riproduzione audio si è bloccata."),
                 None => {}
-                Some(Ok(status)) if status.success() => return Ok(SpeakOutcome::Finished),
-                Some(Ok(status)) => bail!("Riproduzione audio non riuscita ({status})."),
-                Some(Err(e)) => return Err(e).context("Riproduzione audio non riuscita."),
+                Some(end) => return end.map(|()| SpeakOutcome::Finished),
             }
         }
     }
 
     /// False when this phrase ended while the player was starting. The player is then gone already.
-    fn hold(&self, mut player: Child, spoken: &str) -> bool {
+    fn hold(&self, mut player: Playback, spoken: &str) -> bool {
         let mut turns = self.inner.turns.lock();
         if let Some(current) = turns.current.as_mut().filter(|c| c.id == self.id) {
             current.playing = Some(Playing { player, voice: self.inner.guard.begin_voice(spoken) });
             return true;
         }
         drop(turns);
-        let _ = player.kill();
-        let _ = player.wait();
+        player.stop();
         false
     }
 
-    /// How the player exited by itself, once.
-    fn finished(&self, last: bool) -> Option<io::Result<ExitStatus>> {
+    /// How the sound ended by itself, once.
+    fn finished(&self, last: bool) -> Option<Result<()>> {
         let mut turns = self.inner.turns.lock();
         let current = turns.current.as_mut().filter(|c| c.id == self.id)?;
-        let exit = current.playing.as_mut()?.player.try_wait().transpose()?;
-        if !last && exit.as_ref().is_ok_and(ExitStatus::success) {
+        let end = current.playing.as_mut()?.player.finished()?;
+        if !last && end.is_ok() {
             if let Some(Playing { voice, .. }) = current.playing.take() {
                 self.inner.guard.end_voice(voice);
             }
         } else if let Some(current) = turns.current.take() {
             self.inner.end(current, SpeakOutcome::Finished);
         }
-        Some(exit)
+        Some(end)
     }
 }
 
@@ -526,7 +608,7 @@ impl FishSpeaker {
         Self::with(guard, FISH_TTS_ENDPOINT, true, system_player())
     }
 
-    fn with(guard: SpeechFeedbackGuard, endpoint: &str, https_only: bool, player: Option<Player>) -> Self {
+    fn with(guard: SpeechFeedbackGuard, endpoint: &str, https_only: bool, player: Player) -> Self {
         let http = reqwest::Client::builder()
             .https_only(https_only)
             .redirect(reqwest::redirect::Policy::none())
@@ -577,8 +659,7 @@ impl FishSpeaker {
     }
 
     async fn read_aloud(&self, cfg: &AppConfig, profile: VoiceProfile, text: &str) -> Result<SpeakOutcome> {
-        // Before paying for audio that could not be played, and before silencing the phrase in progress.
-        self.inner.player()?;
+        // Before silencing the phrase in progress.
         let whole = SpeechRequest::new(cfg, profile, text)?;
         let ready = self.inner.ready.lock().get(&whole.id()).cloned();
         let mut turn = self.inner.begin();
@@ -632,8 +713,8 @@ impl FishSpeaker {
             if self.inner.ready.lock().contains_key(&id) {
                 continue;
             }
-            let file = folder.map(|folder| folder.join(format!("{id:016x}-{}.mp3", request.body.latency)));
-            let kept = file.as_deref().and_then(|file| std::fs::read(file).ok()).filter(|audio| is_mp3(audio));
+            let file = folder.map(|folder| folder.join(format!("{id:016x}-{}.{FORMAT}", request.body.latency)));
+            let kept = file.as_deref().and_then(|file| std::fs::read(file).ok()).filter(|audio| is_audio(audio));
             let clip = match kept {
                 Some(audio) => FishClip {
                     audio, ttfa_ms: 0, total_ms: 0, bytes_in: 0, estimated_usd: 0.0, model: request.model, profile,
@@ -667,7 +748,6 @@ impl FishSpeaker {
 
     /// Plays a clip whose words are `spoken_text`. Replaces the phrase in progress.
     pub async fn play(&self, clip: &FishClip, spoken_text: &str) -> Result<SpeakOutcome> {
-        self.inner.player()?;
         self.inner.begin().play(&clip.audio, spoken_text, true).await
     }
 
@@ -715,10 +795,15 @@ impl FishSpeaker {
         let sending = http
             .post(&self.inner.endpoint)
             .header(AUTHORIZATION, &request.authorization)
-            .header("model", request.model)
-            .json(&request.body)
-            .send();
-        let mut response = request.within(sending).await?;
+            .header("model", request.model);
+        let sending = match &request.sample {
+            None => sending.json(&request.body),
+            Some(sample) => {
+                let TtsBody { text, format, latency, .. } = &request.body;
+                sending.header(CONTENT_TYPE, "application/msgpack").body(sample.body(&[("text", text), ("format", format), ("latency", latency)]))
+            }
+        };
+        let mut response = request.within(sending.send()).await?;
         let status = response.status();
         if !status.is_success() {
             let body = response.bytes().await.unwrap_or_default();
@@ -732,8 +817,8 @@ impl FishSpeaker {
                 audio.extend_from_slice(&chunk);
             }
         }
-        let Some(first) = first.filter(|_| is_mp3(&audio)) else {
-            bail!("Fish Audio non ha restituito un audio MP3 valido. Riprova.");
+        let Some(first) = first.filter(|_| is_audio(&audio)) else {
+            bail!("Fish Audio non ha restituito un audio valido. Riprova.");
         };
         Ok(FishClip {
             audio,
@@ -747,11 +832,13 @@ impl FishSpeaker {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use buadive_core::FISH_MODEL_PRO;
+    use crate::samples::tests::{Folder, unpack};
     use serde_json::{json, Value};
+    use std::io;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
@@ -833,7 +920,11 @@ mod tests {
             while data.len() < head_end + length {
                 stream.read_buf(&mut data).await?;
             }
-            request.body = serde_json::from_slice(&data[head_end..head_end + length]).unwrap();
+            let mut body = &data[head_end..head_end + length];
+            request.body = match request.header("content-type") {
+                Some("application/msgpack") => unpack(&mut body),
+                _ => serde_json::from_slice(body).unwrap(),
+            };
             data.drain(..head_end + length);
             seen.lock().push(request);
 
@@ -856,12 +947,12 @@ mod tests {
                 Reply::Silence => std::future::pending().await,
                 Reply::HalfAudio => {
                     stream.write_all(AUDIO).await?;
-                    write_chunk(&mut stream, &silent_mp3(1)).await?;
+                    write_chunk(&mut stream, &silence(1)).await?;
                     std::future::pending().await
                 }
                 Reply::Cut => {
                     stream.write_all(AUDIO).await?;
-                    write_chunk(&mut stream, &silent_mp3(1)).await?;
+                    write_chunk(&mut stream, &silence(1)).await?;
                     return Ok(());
                 }
             }
@@ -885,11 +976,43 @@ mod tests {
         frame.repeat(seconds * 44_100 / 1152 + 1)
     }
 
+    /// Silence as this system gets it from Fish Audio.
+    fn silence(seconds: usize) -> Vec<u8> {
+        if FORMAT == "mp3" { silent_mp3(seconds) } else { output::wav(44_100, vec![0.; 44_100 * seconds]) }
+    }
+
     /// Ignores its input and lasts longer than any test.
-    const SLEEP: Player = Player { program: "/bin/sleep", args: &["30"] };
+    fn lasting() -> Player {
+        #[cfg(unix)]
+        return Player::Program { program: "/bin/sleep", args: &["30"] };
+        #[cfg(not(unix))]
+        Player::Scripted(Duration::from_secs(30), None)
+    }
+
+    /// The same, with a length of its own to look for among the programs that run.
+    fn lasting_apart(_seconds: &'static str) -> Player {
+        #[cfg(unix)]
+        return Player::Program { program: "/bin/sleep", args: Box::leak(Box::new([_seconds])) };
+        #[cfg(not(unix))]
+        lasting()
+    }
+
+    fn quick() -> Player {
+        #[cfg(unix)]
+        return Player::Program { program: "/usr/bin/true", args: &[] };
+        #[cfg(not(unix))]
+        Player::Scripted(Duration::ZERO, None)
+    }
+
+    fn failing() -> Player {
+        #[cfg(unix)]
+        return Player::Program { program: "/usr/bin/false", args: &[] };
+        #[cfg(not(unix))]
+        Player::Scripted(Duration::ZERO, Some("no device"))
+    }
 
     fn speaker(server: &Server, player: Player) -> FishSpeaker {
-        FishSpeaker::with(SpeechFeedbackGuard::default(), &server.endpoint, false, Some(player))
+        FishSpeaker::with(SpeechFeedbackGuard::default(), &server.endpoint, false, player)
     }
 
     fn config() -> AppConfig {
@@ -911,19 +1034,44 @@ mod tests {
         .expect("nothing happened for ten seconds");
     }
 
-    fn player_id(speaker: &FishSpeaker) -> u32 {
-        speaker.inner.turns.lock().current.as_ref().unwrap().playing.as_ref().unwrap().player.id()
+    /// Tells whether a player goes on after its phrase has let go of it.
+    enum Watched {
+        #[cfg(unix)]
+        Process(u32),
+        Line(Sound),
+        #[cfg(not(unix))]
+        Scripted(Arc<std::sync::atomic::AtomicBool>),
     }
 
-    fn is_running(pid: u32) -> bool {
-        Command::new("/bin/ps").args(["-p", &pid.to_string()]).stdout(Stdio::null()).status().unwrap().success()
+    fn watched(speaker: &FishSpeaker) -> Watched {
+        match &speaker.inner.turns.lock().current.as_ref().unwrap().playing.as_ref().unwrap().player {
+            #[cfg(unix)]
+            Playback::Program(player) => Watched::Process(player.id()),
+            Playback::Line(sound) => Watched::Line(sound.clone()),
+            #[cfg(not(unix))]
+            Playback::Scripted(_, _, stopped) => Watched::Scripted(Arc::clone(stopped)),
+        }
     }
 
+    impl Watched {
+        fn is_running(&self) -> bool {
+            match self {
+                #[cfg(unix)]
+                Self::Process(pid) => Command::new("/bin/ps").args(["-p", &pid.to_string()]).stdout(Stdio::null()).status().unwrap().success(),
+                Self::Line(sound) => !sound.is_stopped(),
+                #[cfg(not(unix))]
+                Self::Scripted(stopped) => !stopped.load(Ordering::SeqCst),
+            }
+        }
+    }
+
+    #[cfg(unix)]
     fn has_child(command: &str) -> bool {
         let own = std::process::id().to_string();
         Command::new("/usr/bin/pgrep").args(["-P", &own, "-f", command]).stdout(Stdio::null()).status().unwrap().success()
     }
 
+    #[cfg(target_os = "macos")]
     fn named_clips() -> usize {
         let prefix = format!("buadive-voice-{}-", std::process::id());
         let entries = std::fs::read_dir(std::env::temp_dir()).unwrap();
@@ -938,12 +1086,12 @@ mod tests {
         };
         assert_eq!(
             body(&cfg, VoiceProfile::Ultron),
-            json!({ "text": "Ciao, è pronto.", "format": "mp3", "latency": "normal", "reference_id": "voice-u" })
+            json!({ "text": "Ciao, è pronto.", "format": FORMAT, "latency": "normal", "reference_id": "voice-u" })
         );
         cfg.fish_voice_ultron = "  ".into();
         assert_eq!(
             body(&cfg, VoiceProfile::Ultron),
-            json!({ "text": "Ciao, è pronto.", "format": "mp3", "latency": "normal" })
+            json!({ "text": "Ciao, è pronto.", "format": FORMAT, "latency": "normal" })
         );
     }
 
@@ -964,9 +1112,9 @@ mod tests {
 
     #[tokio::test]
     async fn every_profile_sends_its_voice_and_the_figures_add_up() {
-        let mp3 = silent_mp3(1);
+        let mp3 = silence(1);
         let server = Server::start(vec![Reply::Audio(mp3.clone(), 0); 2]).await;
-        let speaker = speaker(&server, SLEEP);
+        let speaker = speaker(&server, lasting());
         let cfg = config();
         for (profile, voice) in [
             (VoiceProfile::Ultron, Some("voice-u")),
@@ -997,8 +1145,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_misspelled_model_is_never_sent() {
-        let server = Server::start(vec![Reply::Audio(silent_mp3(1), 0); 2]).await;
-        let speaker = speaker(&server, SLEEP);
+        let server = Server::start(vec![Reply::Audio(silence(1), 0); 2]).await;
+        let speaker = speaker(&server, lasting());
         for saved in ["s3-pro-fre", "s2-pro"] {
             let cfg = AppConfig { fish_model: saved.into(), ..config() };
             let clip = speaker.synthesize(&cfg, VoiceProfile::Ultron, "Ciao").await.unwrap();
@@ -1010,8 +1158,8 @@ mod tests {
 
     #[tokio::test]
     async fn the_first_byte_is_timed_before_the_rest_of_the_audio() {
-        let server = Server::start([Reply::Audio(silent_mp3(1), 300)]).await;
-        let clip = speaker(&server, SLEEP).synthesize(&config(), VoiceProfile::Ultron, "Ciao").await.unwrap();
+        let server = Server::start([Reply::Audio(silence(1), 300)]).await;
+        let clip = speaker(&server, lasting()).synthesize(&config(), VoiceProfile::Ultron, "Ciao").await.unwrap();
         assert!(clip.total_ms >= 300, "{}", clip.total_ms);
         assert!(clip.ttfa_ms + 200 < clip.total_ms, "{} {}", clip.ttfa_ms, clip.total_ms);
     }
@@ -1027,12 +1175,12 @@ mod tests {
             (Reply::Error(400, "Reference not found"), "non trova la voce Ultron"),
             (Reply::Error(400, LEAK), "ha rifiutato la richiesta (400): Bad value ***"),
             (Reply::Error(503, "busy"), "non è disponibile in questo momento (503)"),
-            (Reply::Audio(b"{\"message\":\"this is not audio\"}".to_vec(), 0), "MP3 valido"),
-            (Reply::Audio(Vec::new(), 0), "MP3 valido"),
+            (Reply::Audio(b"{\"message\":\"this is not audio\"}".to_vec(), 0), "audio valido"),
+            (Reply::Audio(Vec::new(), 0), "audio valido"),
             (Reply::Cut, "si è interrotto"),
         ];
         let server = Server::start(cases.iter().map(|(reply, _)| reply.clone())).await;
-        let speaker = speaker(&server, SLEEP);
+        let speaker = speaker(&server, lasting());
         for (n, (_, message)) in cases.iter().enumerate() {
             let error = speaker.synthesize(&config(), VoiceProfile::Ultron, "Ciao").await.unwrap_err();
             assert!(error.to_string().contains(message), "{error}");
@@ -1048,18 +1196,18 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}/v1/tts", listener.local_addr().unwrap());
         drop(listener);
-        let speaker = FishSpeaker::with(SpeechFeedbackGuard::default(), &endpoint, false, Some(SLEEP));
+        let speaker = FishSpeaker::with(SpeechFeedbackGuard::default(), &endpoint, false, lasting());
         let error = speaker.synthesize(&config(), VoiceProfile::Ultron, "Ciao").await.unwrap_err();
         assert!(error.to_string().contains("non è raggiungibile"), "{error}");
         // The real speaker refuses to send the key without encryption.
-        let speaker = FishSpeaker::with(SpeechFeedbackGuard::default(), &endpoint, true, None);
+        let speaker = FishSpeaker::with(SpeechFeedbackGuard::default(), &endpoint, true, lasting());
         assert!(speaker.synthesize(&config(), VoiceProfile::Ultron, "Ciao").await.is_err());
     }
 
     #[tokio::test]
     async fn mistakes_are_found_before_anything_is_sent_or_silenced() {
-        let server = Server::start([Reply::Audio(silent_mp3(1), 0)]).await;
-        let speaker = speaker(&server, SLEEP);
+        let server = Server::start([Reply::Audio(silence(1), 0)]).await;
+        let speaker = speaker(&server, lasting());
         let cfg = config();
         let talking = tokio::spawn({
             let (speaker, cfg) = (speaker.clone(), cfg.clone());
@@ -1093,7 +1241,7 @@ mod tests {
     async fn no_audio_starts_after_a_stop_during_the_synthesis() {
         for reply in [Reply::Silence, Reply::HalfAudio] {
             let server = Server::start([reply]).await;
-            let speaker = speaker(&server, SLEEP);
+            let speaker = speaker(&server, lasting());
             let (task, cfg) = (speaker.clone(), config());
             let speech = tokio::spawn(async move { task.speak(&cfg, "Ciao").await.unwrap() });
             server.wait_for_requests(1).await;
@@ -1110,28 +1258,29 @@ mod tests {
     #[tokio::test]
     async fn a_stop_between_synthesis_and_playback_wins() {
         let server = Server::start([]).await;
-        let speaker = speaker(&server, Player { program: "/bin/sleep", args: &["31.7"] });
+        let speaker = speaker(&server, lasting_apart("31.7"));
         let mut turn = speaker.inner.begin();
         assert!(speaker.stop());
-        assert_eq!(turn.play(&silent_mp3(1), "Ciao", true).await.unwrap(), SpeakOutcome::Interrupted);
+        assert_eq!(turn.play(&silence(1), "Ciao", true).await.unwrap(), SpeakOutcome::Interrupted);
         assert!(!speaker.is_speaking() && !speaker.inner.guard.is_audible());
+        #[cfg(unix)]
         assert!(!has_child("sleep 31.7"));
     }
 
     #[tokio::test]
     async fn a_new_phrase_replaces_the_one_in_progress() {
-        let server = Server::start(vec![Reply::Audio(silent_mp3(1), 0); 2]).await;
-        let speaker = speaker(&server, SLEEP);
+        let server = Server::start(vec![Reply::Audio(silence(1), 0); 2]).await;
+        let speaker = speaker(&server, lasting());
         let say = |text: &'static str| {
             let (speaker, cfg) = (speaker.clone(), config());
             tokio::spawn(async move { speaker.speak_as(&cfg, VoiceProfile::Ultron, text).await.unwrap() })
         };
         let first = say("Prima frase");
         until(|| speaker.is_speaking()).await;
-        let first_player = player_id(&speaker);
+        let first_player = watched(&speaker);
         let second = say("Seconda frase");
         assert_eq!(first.await.unwrap(), SpeakOutcome::Superseded);
-        assert!(!is_running(first_player));
+        assert!(!first_player.is_running());
         until(|| speaker.is_speaking()).await;
         assert!(speaker.inner.guard.is_likely_self_echo("seconda frase", false));
         assert!(speaker.stop());
@@ -1141,9 +1290,9 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn many_phrases_and_stops_at_once_leave_nothing_playing() {
         let server = Server::start([]).await;
-        let speaker = speaker(&server, Player { program: "/bin/sleep", args: &["32.3"] });
+        let speaker = speaker(&server, lasting_apart("32.3"));
         let clip = FishClip {
-            audio: silent_mp3(1), ttfa_ms: 0, total_ms: 0, bytes_in: 0, estimated_usd: 0.0,
+            audio: silence(1), ttfa_ms: 0, total_ms: 0, bytes_in: 0, estimated_usd: 0.0,
             model: FISH_MODEL_FREE, profile: VoiceProfile::Ultron,
         };
         let phrases: Vec<_> = (0..24)
@@ -1170,20 +1319,21 @@ mod tests {
             assert!(matches!(phrase.await.unwrap(), SpeakOutcome::Superseded | SpeakOutcome::Interrupted));
         }
         assert!(!speaker.is_speaking() && !speaker.inner.guard.is_speaking());
+        #[cfg(unix)]
         assert!(!has_child("sleep 32.3"));
     }
 
     #[tokio::test]
     async fn dropping_the_speech_silences_it() {
-        let server = Server::start([Reply::Audio(silent_mp3(1), 0)]).await;
-        let speaker = speaker(&server, SLEEP);
+        let server = Server::start([Reply::Audio(silence(1), 0)]).await;
+        let speaker = speaker(&server, lasting());
         let (task, cfg) = (speaker.clone(), config());
         let speech = tokio::spawn(async move { task.speak(&cfg, "Ciao").await });
         until(|| speaker.is_speaking()).await;
-        let player = player_id(&speaker);
+        let player = watched(&speaker);
         speech.abort();
         assert!(speech.await.unwrap_err().is_cancelled());
-        assert!(!speaker.is_speaking() && !is_running(player));
+        assert!(!speaker.is_speaking() && !player.is_running());
     }
 
     #[test]
@@ -1207,16 +1357,16 @@ mod tests {
 
     #[tokio::test]
     async fn the_pieces_of_a_reply_follow_each_other_and_a_stop_ends_them_all() {
-        let audio = || Reply::Audio(silent_mp3(1), 0);
+        let audio = || Reply::Audio(silence(1), 0);
         let server = Server::start([audio(), audio()]).await;
-        let quick = speaker(&server, Player { program: "/usr/bin/true", args: &[] });
-        assert_eq!(quick.speak(&config(), "Ecco la chat con papà. Ti ha mandato una foto.").await.unwrap(), SpeakOutcome::Finished);
+        let fast = speaker(&server, quick());
+        assert_eq!(fast.speak(&config(), "Ecco la chat con papà. Ti ha mandato una foto.").await.unwrap(), SpeakOutcome::Finished);
         let sent: Vec<_> = server.requests.lock().iter().map(|r| r.body["text"].as_str().unwrap().to_owned()).collect();
         assert_eq!(sent, ["Ecco la chat con papà.", "Ti ha mandato una foto."]);
-        assert!(!quick.is_speaking() && !quick.inner.guard.is_speaking());
+        assert!(!fast.is_speaking() && !fast.inner.guard.is_speaking());
 
         let server = Server::start([audio(), audio()]).await;
-        let slow = speaker(&server, SLEEP);
+        let slow = speaker(&server, lasting());
         let (task, cfg) = (slow.clone(), config());
         let speech = tokio::spawn(async move { task.speak(&cfg, "Ecco la chat con papà. Ti ha mandato una foto.").await });
         until(|| slow.is_speaking()).await;
@@ -1228,14 +1378,13 @@ mod tests {
     #[tokio::test]
     async fn a_ready_phrase_needs_no_request_even_after_a_restart() {
         let folder = std::env::temp_dir().join(format!("buadive-ready-{}", std::process::id()));
-        let server = Server::start([Reply::Audio(silent_mp3(1), 0)]).await;
-        let player = || Player { program: "/usr/bin/true", args: &[] };
+        let server = Server::start([Reply::Audio(silence(1), 0)]).await;
         let cfg = config();
-        let first = speaker(&server, player());
+        let first = speaker(&server, quick());
         assert!(!first.is_ready(&cfg, "Un attimo."));
         first.prepare(&cfg, cfg.active_voice_profile, &["Un attimo."], Some(&folder)).await.unwrap();
         assert!(first.is_ready(&cfg, "Un attimo."));
-        let second = speaker(&server, player());
+        let second = speaker(&server, quick());
         second.prepare(&cfg, cfg.active_voice_profile, &["Un attimo."], Some(&folder)).await.unwrap();
         assert_eq!(second.speak(&cfg, "Un attimo.").await.unwrap(), SpeakOutcome::Finished);
         assert_eq!(server.requests.lock().len(), 1);
@@ -1245,11 +1394,11 @@ mod tests {
     #[tokio::test]
     async fn the_exit_of_the_player_ends_the_phrase() {
         let server = Server::start([]).await;
-        let done = speaker(&server, Player { program: "/usr/bin/true", args: &[] });
+        let done = speaker(&server, quick());
         assert_eq!(done.inner.begin().play(b"", "Ciao", true).await.unwrap(), SpeakOutcome::Finished);
         assert!(!done.is_speaking() && !done.stop() && !done.inner.guard.is_speaking());
         assert!(done.inner.guard.is_audible(), "the echo of the last word");
-        let failed = speaker(&server, Player { program: "/usr/bin/false", args: &[] });
+        let failed = speaker(&server, failing());
         let error = failed.inner.begin().play(b"", "Ciao", true).await.unwrap_err();
         assert!(error.to_string().contains("Riproduzione audio non riuscita"), "{error}");
         assert!(!failed.is_speaking());
@@ -1257,24 +1406,25 @@ mod tests {
 
     #[tokio::test]
     async fn every_silent_reply_leaves_its_reason() {
-        let audio = || Reply::Audio(silent_mp3(1), 0);
+        let audio = || Reply::Audio(silence(1), 0);
         let server = Server::start([audio(), audio()]).await;
         let heard = |speaker: &FishSpeaker| speaker.stats().last_error;
 
-        let deaf = speaker(&server, Player { program: "/usr/bin/false", args: &[] });
+        let deaf = speaker(&server, failing());
         assert!(deaf.speak(&config(), "Ciao").await.is_err());
         assert!(heard(&deaf).is_some_and(|e| e.contains("Riproduzione audio non riuscita")));
         assert_eq!(deaf.stats().failed_requests, 0, "the request itself was fine");
         assert_eq!(deaf.speak(&AppConfig { fish_tts_enabled: false, ..config() }, "Ciao").await.unwrap(), SpeakOutcome::Disabled);
         assert_eq!(heard(&deaf), None, "silence was asked for");
 
-        let working = speaker(&server, Player { program: "/usr/bin/true", args: &[] });
+        let working = speaker(&server, quick());
         assert!(working.speak(&AppConfig { fish_api_key: "non è una chiave\n".into(), ..config() }, "Ciao").await.is_err());
         assert!(heard(&working).is_some());
         assert_eq!(working.speak(&config(), "Ciao").await.unwrap(), SpeakOutcome::Finished);
         assert_eq!(heard(&working), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_clip_file_is_private_and_has_no_name() {
         use std::io::Read;
@@ -1288,12 +1438,56 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn without_a_player_nothing_is_bought() {
+    async fn a_recording_goes_along_with_the_text() {
+        let folder = Folder::new();
+        folder.file("anna/campione.mp3", silent_mp3(1)).file("anna/testo.txt", "Ciao, sono Anna.");
+        let server = Server::start([Reply::Audio(silence(1), 0), Reply::Error(400, "Reference Audio is not valid, please check your reference audio")]).await;
+        let speaker = speaker(&server, lasting());
+        let cfg = AppConfig { fish_voice_ultron: "campione:anna".into(), voice_samples_dir: folder.0.clone(), ..config() };
+        let clip = speaker.synthesize(&cfg, VoiceProfile::Ultron, "È pronto.").await.unwrap();
+        assert_eq!(clip.bytes_in, 10, "only the text is paid for");
+        {
+            let requests = server.requests.lock();
+            assert_eq!((requests[0].header("content-type"), requests[0].header("model")), (Some("application/msgpack"), Some("s3-pro")));
+            assert_eq!(requests[0].body, json!({
+                "text": "È pronto.", "format": FORMAT, "latency": "normal",
+                "references": [{ "audio": silent_mp3(1).len(), "text": "Ciao, sono Anna." }],
+            }));
+        }
+        let error = speaker.synthesize(&cfg, VoiceProfile::Ultron, "Ciao").await.unwrap_err();
+        assert!(error.to_string().contains("campione della voce anna"), "{error}");
+        let missing = AppConfig { fish_voice_ultron: "campione:marco".into(), ..cfg.clone() };
+        assert!(speaker.speak(&missing, "Ciao").await.unwrap_err().to_string().contains("Non trovo la voce «marco»"));
+        assert_eq!(server.requests.lock().len(), 2, "nothing is sent for a voice that is not there");
+
+        let id = |cfg: &AppConfig| SpeechRequest::new(cfg, VoiceProfile::Ultron, "Un attimo.").unwrap().id();
+        let before = id(&cfg);
+        assert_ne!(before, id(&config()));
+        folder.file("anna/testo.txt", "Ciao, sono Anna!");
+        assert_ne!(before, id(&cfg), "phrases kept on disk are in the old voice");
+    }
+
+    /// The real line to the sound card, with silence. On a server without one the reason is given.
+    #[tokio::test]
+    async fn the_line_to_the_sound_card_plays_stops_and_reports() {
         let server = Server::start([]).await;
-        let speaker = FishSpeaker::with(SpeechFeedbackGuard::default(), &server.endpoint, false, None);
-        let error = speaker.speak(&config(), "Ciao").await.unwrap_err();
-        assert!(error.to_string().contains("solo su macOS"), "{error}");
-        assert!(server.requests.lock().is_empty());
+        let speaker = speaker(&server, Player::Line(Output::default()));
+        let second = output::wav(44_100, vec![0.; 44_100]);
+        match speaker.inner.begin().play(&second, "Ciao", true).await {
+            Ok(outcome) => assert_eq!(outcome, SpeakOutcome::Finished),
+            Err(error) => return assert!(error.to_string().contains("Non trovo casse"), "{error}"),
+        }
+        let talking = tokio::spawn({
+            let speaker = speaker.clone();
+            async move { speaker.inner.begin().play(&output::wav(44_100, vec![0.; 441_000]), "Ciao", true).await.unwrap() }
+        });
+        until(|| speaker.is_speaking()).await;
+        let player = watched(&speaker);
+        let asked = Instant::now();
+        assert!(speaker.stop());
+        assert!(asked.elapsed() < Duration::from_millis(20) && !player.is_running());
+        assert_eq!(talking.await.unwrap(), SpeakOutcome::Interrupted);
+        assert!(speaker.inner.begin().play(b"this is not audio", "Ciao", true).await.is_err());
     }
 
     /// Text to sound to silence with the real player and a silent MP3.
@@ -1301,7 +1495,7 @@ mod tests {
     #[tokio::test]
     async fn barge_in_ends_the_real_player_within_20_ms() {
         const ROUNDS: usize = 7;
-        let server = Server::start(vec![Reply::Audio(silent_mp3(20), 0); ROUNDS]).await;
+        let server = Server::start(vec![Reply::Audio(silence(20), 0); ROUNDS]).await;
         let guard = SpeechFeedbackGuard::default();
         let speaker = FishSpeaker::with(guard.clone(), &server.endpoint, false, system_player());
         let mut times = Vec::new();
@@ -1310,14 +1504,14 @@ mod tests {
             let speech = tokio::spawn(async move { task.speak(&cfg, HARD_ITALIAN_SAMPLE).await.unwrap() });
             until(|| speaker.is_speaking()).await;
             tokio::time::sleep(Duration::from_millis(300)).await;
-            let player = player_id(&speaker);
-            assert!(is_running(player) && guard.is_speaking());
+            let player = watched(&speaker);
+            assert!(player.is_running() && guard.is_speaking());
             assert_eq!(named_clips(), 0);
             let asked = Instant::now();
             assert!(guard.cancel_on_barge_in());
             times.push(asked.elapsed());
             // `cancel_on_barge_in` waits for the exit, so its duration includes it.
-            assert!(!is_running(player));
+            assert!(!player.is_running());
             assert_eq!(speech.await.unwrap(), SpeakOutcome::Interrupted);
         }
         times.sort();
@@ -1330,8 +1524,8 @@ mod tests {
     #[tokio::test]
     async fn the_real_player_reports_the_end_and_refuses_noise() {
         let server = Server::start([]).await;
-        let speaker = speaker(&server, system_player().unwrap());
-        assert_eq!(speaker.inner.begin().play(&silent_mp3(1), "Ciao", true).await.unwrap(), SpeakOutcome::Finished);
+        let speaker = speaker(&server, system_player());
+        assert_eq!(speaker.inner.begin().play(&silence(1), "Ciao", true).await.unwrap(), SpeakOutcome::Finished);
         assert!(speaker.inner.begin().play(b"this is not audio", "Ciao", true).await.is_err());
         assert_eq!(named_clips(), 0);
     }
@@ -1369,7 +1563,7 @@ mod tests {
         match speaker.synthesize(&cfg, VoiceProfile::Ultron, HARD_ITALIAN_SAMPLE).await {
             Ok(clip) => {
                 println!("{} bytes, first byte after {} ms, total {} ms", clip.audio.len(), clip.ttfa_ms, clip.total_ms);
-                assert!(is_mp3(&clip.audio) && clip.audio.len() > 4096);
+                assert!(is_audio(&clip.audio) && clip.audio.len() > 4096);
             }
             Err(error) => {
                 println!("{error}");
@@ -1377,5 +1571,44 @@ mod tests {
                 assert_eq!(error.to_string(), INVALID_KEY);
             }
         }
+    }
+
+    /// Compares voices with the real service and plays nothing. `BUADIVE_LIVE_FISH_KEY` is the key,
+    /// `BUADIVE_LIVE_VOICES` a folder of recordings and `BUADIVE_LIVE_ID` an id of Fish Audio.
+    /// `BUADIVE_LIVE_OUT` is a folder for what they say.
+    #[tokio::test]
+    #[ignore = "calls api.fish.audio"]
+    async fn live_recordings_answer_as_fast_as_a_voice_of_fish_audio() {
+        const PHRASES: [&str; 8] = [
+            "Ciao, dimmi pure.", "Ecco la chat con papà.", "Ho aperto Blender e comincio a disegnare la casa.",
+            "Domani hai tre appuntamenti, il primo alle nove e mezza.", "Non trovo quella finestra. Vuoi che la riapra?",
+            "Ho finito la ricerca: la notizia della settimana è il nuovo modello di Google.",
+            "Il documento è salvato sulla scrivania, nella cartella dei progetti.", "Un attimo, ci penso.",
+        ];
+        let var = |name: &str| std::env::var(name).unwrap_or_default();
+        let folder = std::path::PathBuf::from(var("BUADIVE_LIVE_VOICES"));
+        let voices: Vec<String> = [var("BUADIVE_LIVE_ID")].into_iter().filter(|id| !id.is_empty())
+            .chain(crate::sample_voices(&folder).into_iter().inspect(|voice| println!("{voice:?}")).map(|voice| voice.choice)).collect();
+        let speaker = FishSpeaker::new(SpeechFeedbackGuard::default());
+        let cfg = |voice: &str| AppConfig {
+            fish_api_key: var("BUADIVE_LIVE_FISH_KEY"), fish_model: FISH_MODEL_PRO.into(), fish_voice_ultron: voice.into(),
+            voice_samples_dir: folder.clone(), ..AppConfig::default()
+        };
+        let mut times = vec![Vec::new(); voices.len()];
+        for (n, phrase) in PHRASES.iter().enumerate() {
+            for (voice, times) in voices.iter().zip(&mut times) {
+                let clip = speaker.synthesize(&cfg(voice), VoiceProfile::Ultron, phrase).await.unwrap();
+                assert!(is_audio(&clip.audio));
+                times.push((clip.total_ms, clip.ttfa_ms));
+                if let Some(out) = std::env::var_os("BUADIVE_LIVE_OUT") {
+                    std::fs::write(Path::new(&out).join(format!("{}-{n}.{FORMAT}", voice.replace(':', "-"))), &clip.audio).unwrap();
+                }
+            }
+        }
+        for (voice, mut times) in voices.iter().zip(times) {
+            times.sort_unstable();
+            println!("{voice}: ready after {} ms, at worst {} ms", times[times.len() / 2].0, times[times.len() - 1].0);
+        }
+        println!("{:.4} dollars", speaker.stats().estimated_usd);
     }
 }

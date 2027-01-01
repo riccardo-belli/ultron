@@ -15,7 +15,7 @@ fn find_onnxruntime_dll(model: &Path) -> Option<PathBuf> {
 fn ensure_ort_env(model: &Path) -> Result<Environment> {
     let res = ORT_ENV.get_or_init(|| {
         let Some(dll) = find_onnxruntime_dll(model) else {
-            return Err("ONNX Runtime is missing. Run scripts/installa.sh.".to_string());
+            return Err(format!("{} is missing. Run the installation again.", buadive_core::paths::ONNX_LIB));
         };
         let env = ort::init_from(&dll)
             .map_err(|e| format!("ort::init_from({}): {e}", dll.display()))?
