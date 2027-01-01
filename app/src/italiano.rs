@@ -1467,6 +1467,7 @@ pub fn problema(inglese: &str) -> Option<String> {
         ("sensitive value", "C'è un dato riservato nella richiesta. Non lo uso."),
         ("untrusted", "In quella pagina c'è un testo che prova a darmi ordini. Mi sono fermato."),
         ("covering this control", "Lì davanti c'è un'altra finestra."),
+        ("no visible window at the target", "Quel punto è fuori dallo schermo."),
         ("could not identify one safe target", "Non lo trovo sullo schermo."),
         ("not matched", "Non lo trovo sullo schermo."),
         ("ambiguous control", "Non lo trovo sullo schermo."),

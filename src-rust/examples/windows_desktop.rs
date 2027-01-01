@@ -276,6 +276,34 @@ mod live {
             ensure!(wide && whole.len() > 20_000, "the display is {} bytes", whole.len());
             Ok(format!("hidden {hidden:?}, {} displays", screens.len()))
         });
+        t.run("outside", |_| {
+            use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::{SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER, SW_RESTORE}};
+            let pad = platform::all_windows().into_iter().find(|w| w.app == "Notepad").context("no Notepad")?;
+            platform::raise_window(&pad);
+            let w = HWND(pad.id as usize as *mut core::ffi::c_void);
+            let screen = Native.displays(false)?.into_iter().find(|s| s.primary).context("no main display")?;
+            let free = Native.observe(false)?.window.bounds;
+            let mut done = Vec::new();
+            for (x, y, wide, tall) in [(40, 30, free.w as i32, free.h as i32 * 3 / 2), (free.w as i32 * 2 / 3, free.h as i32 * 2 / 3, 900, 700)] {
+                unsafe {
+                    let _ = ShowWindow(w, SW_RESTORE);
+                    thread::sleep(Duration::from_millis(300));
+                    SetWindowPos(w, None, x, y, wide, tall, SWP_NOZORDER | SWP_NOACTIVATE)?;
+                }
+                thread::sleep(Duration::from_millis(400));
+                let before = window("Notepad")?;
+                let (b, past) = (before.bounds, before.bounds.y + before.bounds.h);
+                ensure!(platform::hover(&before, (b.x + b.w / 2., past - 20.)).is_err(), "the mouse went to a point past the edge, {b:?}");
+                let f = Native.observe(true)?;
+                let b = f.window.bounds;
+                ensure!(b.x > -15. && b.y > -15. && b.x + b.w < free.x + free.w + 15. && b.y + b.h < free.y + free.h + 15., "still past the edge: {b:?} in {free:?} of {screen:?}");
+                ensure!(!f.jpeg.is_empty(), "no picture");
+                done.push(b);
+            }
+            Native.window_action("maximize", None)?;
+            thread::sleep(Duration::from_millis(500));
+            Ok(format!("{done:?}"))
+        });
         t.run("capitals", |t| {
             use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP};
             let caps = || unsafe {
