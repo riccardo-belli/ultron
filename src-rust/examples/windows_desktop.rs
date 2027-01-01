@@ -1,0 +1,344 @@
+//! Tries the Windows engine on a real desktop: it opens apps, reads them, clicks, types and draws.
+//! `cargo run -p reflexdesk --example windows_desktop -- <folder for the pictures> [name of a test]`
+//! It uses the mouse and the keyboard for about two minutes, and only touches windows it opened.
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("This test is for Windows");
+}
+
+#[cfg(windows)]
+fn main() {
+    live::main()
+}
+
+#[cfg(windows)]
+mod live {
+    use anyhow::{bail, ensure, Context, Result};
+    use base64::Engine as _;
+    use reflexdesk::{
+        guard::{self, Interlock},
+        model::{Action, Frame, Gesture, Rect, Target, WindowInfo},
+        platform::{self, DesktopDriver, Native, Pasted, Press},
+    };
+    use std::{
+        io::{BufRead, BufReader, Write},
+        path::PathBuf,
+        sync::{Arc, Mutex},
+        thread,
+        time::{Duration, Instant},
+    };
+
+    const CTRL: u64 = 0x10_0000;
+    const PAGE: &str = r#"<!doctype html><html lang=it><meta charset=utf-8><title>Il giornale di prova</title>
+<style>body{font:18px sans-serif;margin:30px;max-width:900px}#velo{position:fixed;left:0;right:0;bottom:0;background:#eee;padding:20px}a{display:block;margin:10px 0}</style>
+<h1>Il giornale di prova</h1>
+<form action=/cerca><input name=q type=search aria-label="Cerca nel sito" value="vecchia ricerca"><button>Vai</button></form>
+<a href=/vulcano>Come nasce un vulcano</a><a href=/caffe>Il caff&egrave; spiegato bene</a>
+<p>Un paragrafo qualunque, che parla del mare.</p>
+<textarea aria-label="Aggiungi una risposta" rows=3 cols=60></textarea>
+<div contenteditable=true role=textbox aria-label="Nota libera" style="border:1px solid;min-height:40px;margin:10px 0"></div>
+<button onclick="document.title='Premuto'">Premi qui</button>
+<div style="height:3000px"></div><p id=fondo>In fondo alla pagina</p>
+<div id=velo>Usiamo i cookie <button onclick="document.getElementById('velo').remove()">Accetta tutti</button></div></html>"#;
+
+    struct Test {
+        folder: PathBuf,
+        only: Option<String>,
+        lock: Arc<Interlock>,
+        bad: usize,
+        asked: Arc<Mutex<Vec<String>>>,
+        site: String,
+    }
+    fn wait<T>(most: f64, mut read: impl FnMut() -> Option<T>) -> Option<T> {
+        let since = Instant::now();
+        loop {
+            if let Some(found) = read() {
+                return Some(found);
+            }
+            if since.elapsed().as_secs_f64() > most {
+                return None;
+            }
+            thread::sleep(Duration::from_millis(120));
+        }
+    }
+    fn window(app: &str) -> Result<WindowInfo> {
+        wait(25., || platform::all_windows().into_iter().next().filter(|w| w.app == app))
+            .with_context(|| format!("{app} did not come to the front: {:?}", platform::all_windows().iter().map(|w| format!("{} «{}»", w.app, w.title)).collect::<Vec<_>>()))
+    }
+    fn target<'a>(f: &'a Frame, name: &str) -> Result<&'a Target> {
+        f.targets.iter().find(|t| t.label.trim().eq_ignore_ascii_case(name)).or_else(|| f.targets.iter().find(|t| t.label.to_lowercase().contains(&name.to_lowercase()))).with_context(|| format!("no «{name}» among {:?}", f.targets.iter().map(|t| format!("{}:{}", t.role, t.label)).collect::<Vec<_>>()))
+    }
+    impl Test {
+        fn run(&mut self, name: &str, work: impl FnOnce(&Self) -> Result<String>) {
+            if self.only.as_ref().is_some_and(|only| only != name) {
+                return;
+            }
+            let since = Instant::now();
+            let done = work(self);
+            self.picture(name);
+            let ms = since.elapsed().as_millis();
+            match done {
+                Ok(said) => println!("ok   {name} ({ms} ms) {said}"),
+                Err(why) => {
+                    self.bad += 1;
+                    println!("FAIL {name} ({ms} ms) {why:#}");
+                }
+            }
+        }
+        fn picture(&self, name: &str) {
+            let display = platform::all_windows().first().and_then(|w| platform::at(w.bounds.x + 5., w.bounds.y + 5.)).map_or(0, |p| p.display);
+            if let Some(shot) = platform::snapshot(display, None, 1600., &[], true) {
+                let _ = std::fs::write(self.folder.join(format!("{name}.jpg")), base64::engine::general_purpose::STANDARD.decode(shot).unwrap_or_default());
+            }
+        }
+        fn act(&self, w: &WindowInfo, target: &Target, gesture: Gesture) -> Result<()> {
+            let ticket = self.lock.begin().with_context(|| format!("the lock is {}", self.lock.state()))?;
+            let done = Native.dispatch(w, &Action { target: target.clone(), gesture }, &self.lock, ticket);
+            self.lock.stop();
+            done
+        }
+        fn key(&self, w: &WindowInfo, key: &str) -> Result<()> {
+            let middle = Target { rect: Rect { x: w.bounds.x + w.bounds.w / 2. - 5., y: w.bounds.y + w.bounds.h / 2. - 5., w: 10., h: 10. }, ..Default::default() };
+            self.act(w, &middle, Gesture::Shortcut { key: key.into() })
+        }
+        fn read(&self) -> Result<Frame> {
+            Native.observe(false)
+        }
+        fn page(&self, browser: &str, path: &str) -> Result<WindowInfo> {
+            let url = format!("{}{path}", self.site);
+            Native.open_url_in(&url, Some(browser))?;
+            let seen = wait(40., || Native.launch_info_auto().ok().filter(|i| i.app == browser && i.document == url));
+            ensure!(seen.is_some(), "the page did not come: {:?}", Native.launch_info_auto().map(|i| (i.app, i.title, i.document)));
+            window(browser)
+        }
+    }
+    /// A small site on this computer, which writes down what it was asked.
+    fn site(asked: Arc<Mutex<Vec<String>>>) -> Result<String> {
+        let door = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let at = format!("http://127.0.0.1:{}", door.local_addr()?.port());
+        thread::spawn(move || {
+            for mut line in door.incoming().flatten() {
+                let asked = asked.clone();
+                thread::spawn(move || {
+                    let mut first = String::new();
+                    let _ = BufReader::new(&line).read_line(&mut first);
+                    let path = first.split(' ').nth(1).unwrap_or("/").to_owned();
+                    asked.lock().unwrap().push(path.clone());
+                    let body = if path == "/" { PAGE.to_owned() } else { format!("<!doctype html><meta charset=utf-8><title>Pagina {path}</title><h1>Hai aperto {path}</h1><a href=/>Torna</a>") };
+                    let _ = write!(line, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                });
+            }
+        });
+        Ok(at)
+    }
+    fn shell(script: &str) -> Result<String> {
+        let out = std::process::Command::new("powershell.exe").args(["-NoProfile", "-Command", script]).output()?;
+        ensure!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    }
+
+    pub fn main() {
+        unsafe {
+            let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        }
+        let mut args = std::env::args().skip(1);
+        let folder = PathBuf::from(args.next().unwrap_or_else(|| "esiti".into()));
+        std::fs::create_dir_all(&folder).unwrap();
+        guard::use_spoken_policy();
+        guard::set_incognito_shield(true);
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let lock = Arc::new(Interlock::default());
+        let mut t = Test { folder, only: args.next(), lock: lock.clone(), bad: 0, asked: asked.clone(), site: site(asked).unwrap() };
+
+        t.run("listen", |t| {
+            Native.monitor(t.lock.clone())?;
+            ensure!(Native.drive_ready(), "not ready");
+            Ok(format!("region {:?}, {} windows, hands off {:.1}s", "", platform::all_windows().len(), platform::hands_off()))
+        });
+        t.run("windows", |_| Ok(format!("{:?}", platform::all_windows().iter().map(|w| format!("{} «{}» {:?}", w.app, w.title, w.bounds)).collect::<Vec<_>>())));
+        t.run("installed", |_| {
+            let found: Vec<_> = ["Blocco note", "calcolatrice", "Paint", "esplora file", "Chrome", "edge", "firefox", "Blender", "non esiste proprio"].iter().map(|n| (n, reflexdesk::navigation::installed_application(n))).collect();
+            ensure!(found[8].1.is_none() && found[2].1.as_deref() == Some("Paint") && found[0].1.as_deref() == Some("Notepad"), "{found:?}");
+            Ok(format!("{found:?}"))
+        });
+        t.run("notepad", |t| {
+            Native.open_app("Blocco note")?;
+            let w = window("Notepad")?;
+            thread::sleep(Duration::from_millis(900));
+            let f = t.read()?;
+            let sheet = f.targets.iter().filter(|x| x.editable).max_by(|a, b| (a.rect.w * a.rect.h).total_cmp(&(b.rect.w * b.rect.h))).context(format!("no sheet: {:?}", f.targets.iter().map(|t| (&t.role, &t.label)).collect::<Vec<_>>()))?.clone();
+            let text = "Perché no? È così: l'AI parla, città e caffè 😀 {[@#]}";
+            t.act(&w, &sheet, Gesture::Type { text: text.into(), submit: false })?;
+            thread::sleep(Duration::from_millis(400));
+            ensure!(platform::focused_holds(w.pid, text), "the sheet holds something else");
+            ensure!(platform::in_field(w.pid), "the cursor is not in the sheet");
+            shell("Set-Clipboard -Value 'quello che avevo copiato'")?;
+            t.key(&w, "select_all")?;
+            let long = "Prima riga\nSeconda riga, più lunga\nTerza";
+            let pasted = platform::paste(w.pid, long);
+            ensure!(pasted == Pasted::Seen, "{pasted:?}");
+            ensure!(platform::focused_holds(w.pid, long), "other words after pasting");
+            thread::sleep(Duration::from_millis(300));
+            let back = shell("Get-Clipboard")?;
+            ensure!(back == "quello che avevo copiato", "the clipboard came back as {back:?}");
+            t.key(&w, "select_all")?;
+            thread::sleep(Duration::from_millis(200));
+            let p = platform::at(sheet.rect.center().0, sheet.rect.center().1).context("nothing under the pointer")?;
+            ensure!(p.selected.contains("Seconda riga"), "selected {:?}", p.selected);
+            Ok(format!("{} targets, {} ms, sheet {} «{}», pointer {} «{}»", f.targets.len(), f.clocks.ax_scan, sheet.role, sheet.label, p.role, p.label.chars().take(30).collect::<String>()))
+        });
+        t.run("calculator", |t| {
+            Native.open_app("Calcolatrice")?;
+            let w = window("Calculator")?;
+            thread::sleep(Duration::from_millis(1500));
+            platform::press(&w, &[Press::Key { code: 53, flags: 0 }, Press::Text("7*8".into()), Press::Key { code: 36, flags: 0 }], &|| true)?;
+            thread::sleep(Duration::from_millis(600));
+            let f = t.read()?;
+            let all = f.spans.iter().map(|s| s.text.clone()).chain(f.targets.iter().map(|t| t.label.clone())).collect::<Vec<_>>().join(" | ");
+            ensure!(all.contains("56"), "no 56 in {all}");
+            Ok(format!("{} targets", f.targets.len()))
+        });
+        t.run("raise", |_| {
+            let pad = platform::all_windows().into_iter().find(|w| w.app == "Notepad").context("no Notepad")?;
+            ensure!(platform::raise_window(&pad), "not raised");
+            ensure!(platform::all_windows()[0].id == pad.id, "another one is in front");
+            Native.open_app("calculator")?;
+            window("Calculator")?;
+            ensure!(platform::all_windows().iter().filter(|w| w.app == "Calculator").count() == 1, "a second calculator");
+            Ok(String::new())
+        });
+        t.run("tile", |_| {
+            let pad = platform::all_windows().into_iter().find(|w| w.app == "Notepad").context("no Notepad")?;
+            platform::raise_window(&pad);
+            Native.window_action("left", None)?;
+            thread::sleep(Duration::from_millis(400));
+            let left = window("Notepad")?.bounds;
+            Native.window_action("maximize", None)?;
+            thread::sleep(Duration::from_millis(500));
+            let full = window("Notepad")?.bounds;
+            ensure!((left.w * 2. - full.w).abs() < 40. && left.x.abs() < 3., "{left:?} {full:?}");
+            Native.window_action("center", None)?;
+            Ok(format!("{left:?} {full:?}"))
+        });
+        t.run("paint", |_| {
+            Native.open_app("Paint")?;
+            let w = window("Paint")?;
+            Native.window_action("maximize", None)?;
+            thread::sleep(Duration::from_millis(2500));
+            let f = Native.observe(true)?;
+            let (sheet, used) = platform::sheet(&f.jpeg).context("no sheet found in the picture")?;
+            ensure!(!used, "the sheet is not blank");
+            let w = window("Paint").unwrap_or(w);
+            let b = w.bounds;
+            let on = |x: f64, y: f64| (b.x + b.w * (sheet.x + sheet.w * x) / 100., b.y + b.h * (sheet.y + sheet.h * y) / 100.);
+            let house = vec![
+                vec![on(0.3, 0.85), on(0.3, 0.45), on(0.7, 0.45), on(0.7, 0.85), on(0.3, 0.85)],
+                vec![on(0.25, 0.45), on(0.5, 0.15), on(0.75, 0.45)],
+                vec![on(0.46, 0.85), on(0.46, 0.65), on(0.54, 0.65), on(0.54, 0.85)],
+                (0..=32).map(|i| { let a = i as f64 / 32. * std::f64::consts::TAU; on(0.88 + 0.04 * a.cos(), 0.2 + 0.07 * a.sin()) }).collect(),
+            ];
+            platform::draw(&w, &house, &|| true)?;
+            thread::sleep(Duration::from_millis(400));
+            let after = Native.observe(true)?;
+            let drawn = platform::sheet(&after.jpeg).context("the sheet is gone")?;
+            ensure!(drawn.1, "nothing was drawn: {drawn:?}");
+            platform::press(&w, &[Press::Key { code: 6, flags: CTRL }], &|| true)?;
+            Ok(format!("sheet {sheet:?}, {} targets, {} ms", f.targets.len(), f.clocks.ax_scan))
+        });
+        for browser in ["Microsoft Edge", "Google Chrome", "Firefox"] {
+            let name = browser.split(' ').next_back().unwrap().to_lowercase();
+            t.run(&name, |t| {
+                let w = t.page(browser, "/")?;
+                let f = wait(8., || t.read().ok().filter(|f| target(f, "Accetta tutti").is_ok())).context("the page cannot be read")?;
+                let all: Vec<_> = f.targets.iter().map(|t| format!("{}:{}", t.role, t.label)).collect();
+                ensure!(f.document.is_some(), "no document");
+                ensure!(platform::uncovered(w.pid, &target(&f, "Il caffè spiegato bene")?.rect), "the link is not covered");
+                t.act(&w, target(&f, "Accetta tutti")?, Gesture::Click)?;
+                thread::sleep(Duration::from_millis(500));
+                let f = t.read()?;
+                ensure!(target(&f, "Accetta tutti").is_err(), "the banner is still there");
+                let reply = target(&f, "Aggiungi una risposta")?.clone();
+                platform::writes("Grazie mille");
+                t.act(&w, &reply, Gesture::Type { text: "Grazie mille".into(), submit: false })?;
+                ensure!(wait(2., || platform::focused_holds(w.pid, "Grazie mille").then_some(())).is_some(), "the reply is not there");
+                t.act(&w, &reply, Gesture::Type { text: "Grazie a te".into(), submit: false })?;
+                ensure!(wait(2., || platform::focused_holds(w.pid, "Grazie a te").then_some(())).is_some(), "the new reply did not take the place of the old one");
+                let note = target(&f, "Nota libera")?.clone();
+                t.act(&w, &note, Gesture::Type { text: "città".into(), submit: false })?;
+                ensure!(wait(2., || platform::focused_holds(w.pid, "città").then_some(())).is_some(), "the free note is not there");
+                t.act(&w, target(&f, "Premi qui")?, Gesture::Click)?;
+                ensure!(wait(3., || platform::all_windows().first().filter(|w| w.title.starts_with("Premuto")).map(|_| ())).is_some(), "the title did not change");
+                t.act(&w, target(&f, "Premi qui")?, Gesture::Scroll { lines: -60 })?;
+                thread::sleep(Duration::from_millis(900));
+                let low = t.read()?;
+                ensure!(low.spans.iter().any(|s| s.text.contains("In fondo")), "the page did not scroll");
+                t.key(&w, "top")?;
+                thread::sleep(Duration::from_millis(900));
+                let f = t.read()?;
+                let search = target(&f, "Cerca nel sito")?.clone();
+                ensure!(search.role == "AXSearchField", "the search box is {}", search.role);
+                t.act(&w, &search, Gesture::Type { text: "tè verde".into(), submit: true })?;
+                ensure!(wait(6., || t.asked.lock().unwrap().iter().any(|p| p == "/cerca?q=t%C3%A8+verde").then_some(())).is_some(), "the site was asked {:?}", t.asked.lock().unwrap());
+                t.asked.lock().unwrap().clear();
+                thread::sleep(Duration::from_millis(600));
+                t.key(&w, "back")?;
+                let f = wait(8., || t.read().ok().filter(|f| target(f, "Come nasce un vulcano").is_ok())).context("no way back")?;
+                let link = target(&f, "Come nasce un vulcano")?;
+                let under = platform::at(link.rect.center().0, link.rect.center().1).context("nothing under the pointer")?;
+                ensure!(under.label.contains("vulcano"), "under the pointer: {under:?}");
+                t.act(&w, link, Gesture::Click)?;
+                let at = wait(6., || Native.launch_info_auto().ok().filter(|i| i.document.ends_with("/vulcano")));
+                ensure!(at.is_some(), "the link did not open");
+                Ok(format!("{} targets in {} ms: {all:?}", f.targets.len(), f.clocks.ax_scan))
+            });
+        }
+        t.run("private", |t| {
+            let chrome = ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"].into_iter().find(|p| std::path::Path::new(p).exists()).context("no Chrome")?;
+            std::process::Command::new(chrome).args(["--incognito", "--no-first-run", &format!("{}/segreto", t.site)]).spawn()?;
+            let w = wait(15., || platform::all_windows().into_iter().next().filter(|w| w.title == "Incognito")).with_context(|| format!("not recognized: {:?}", platform::all_windows().iter().map(|w| &w.title).collect::<Vec<_>>()))?;
+            ensure!(t.read().is_err(), "a private window was read");
+            ensure!(platform::pointer().is_none_or(|p| !p.window.contains("segreto")), "the pointer tells its name");
+            ensure!(platform::close_window(&w), "not closed");
+            thread::sleep(Duration::from_millis(900));
+            Ok(String::new())
+        });
+        t.run("trash", |t| {
+            let file = t.folder.join("da buttare àè.txt");
+            std::fs::write(&file, "prova")?;
+            let file = std::fs::canonicalize(&file)?;
+            let file = PathBuf::from(file.to_string_lossy().trim_start_matches(r"\\?\").to_owned());
+            ensure!(platform::trash(&file) && !file.exists(), "still there");
+            let bin = shell("(New-Object -ComObject Shell.Application).Namespace(10).Items() | ForEach-Object { $_.Name }")?;
+            ensure!(bin.contains("da buttare"), "the bin has {bin:?}");
+            Ok(String::new())
+        });
+        t.run("hand", |t| {
+            platform::raise_window(&platform::all_windows().into_iter().next().context("no window")?);
+            let ticket = t.lock.begin().context("busy")?;
+            // The hand of the user, seen from here, is an input without our mark.
+            shell("Add-Type -MemberDefinition '[DllImport(\"user32.dll\")] public static extern void keybd_event(byte k, byte s, uint f, System.UIntPtr e);' -Name U -Namespace W; [W.U]::keybd_event(0x10,0,0,[UIntPtr]::Zero); [W.U]::keybd_event(0x10,0,2,[UIntPtr]::Zero)")?;
+            thread::sleep(Duration::from_millis(200));
+            let (live, state, rest) = (t.lock.live(ticket), t.lock.state(), platform::hands_off());
+            t.lock.stop();
+            ensure!(!live && state == "paused" && rest < 2., "live {live}, {state}, {rest}");
+            Ok(String::new())
+        });
+        t.run("volume", |_| match Native.system_command("set volume to 20") {
+            Ok(said) => Ok(format!("{said:?}")),
+            Err(why) if format!("{why:#}").contains("0x80070490") => Ok("no speakers on this computer".into()),
+            Err(why) => bail!("{why:#}"),
+        });
+        t.run("close", |_| {
+            ensure!(!platform::system_asks(), "Windows asks something");
+            for w in platform::all_windows().into_iter().filter(|w| ["Calculator", "Google Chrome", "Microsoft Edge", "Firefox"].contains(&w.app.as_str())) {
+                platform::close_window(&w);
+            }
+            thread::sleep(Duration::from_millis(1500));
+            let left = platform::all_windows();
+            ensure!(!left.iter().any(|w| w.app == "Calculator"), "still open: {left:?}");
+            Ok(format!("{:?}", left.iter().map(|w| &w.app).collect::<Vec<_>>()))
+        });
+        println!("{} failed", t.bad);
+        std::process::exit(i32::from(t.bad > 0));
+    }
+}
