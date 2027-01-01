@@ -250,7 +250,7 @@ impl Clip {
                         bail!("Il WAV ricevuto ha un formato che non so suonare: {format:?}.");
                     };
                     let samples = part.chunks_exact(2 * usize::from(channels)).map(|frame| {
-                        frame.chunks_exact(2).map(|two| f32::from(i16::from_le_bytes([two[0], two[1]])) / 32_768.).sum::<f32>() / f32::from(channels)
+                        frame.as_chunks().0.iter().map(|two| f32::from(i16::from_le_bytes(*two)) / 32_768.).sum::<f32>() / f32::from(channels)
                     }).collect();
                     return Ok(Self { samples, rate });
                 }
@@ -315,7 +315,7 @@ pub(crate) fn wav(rate: u32, samples: impl IntoIterator<Item = f32>) -> Vec<u8> 
     let mut out = b"RIFF\x8a\xff\xff\xffWAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
     out.extend(rate.to_le_bytes());
     out.extend((rate * 2).to_le_bytes());
-    out.extend(b"\x02\0\x10\0fshw\x05\0\0\0FWM\x01\x00\x00data\xff\xff\xff\xff");
+    out.extend(b"\x02\0\x10\0fshw\x05\0\0\0FWM\x01\x00\x00data\x00\xff\xff\xff");
     out.extend(samples.into_iter().flat_map(|s| ((s * 32_767.) as i16).to_le_bytes()));
     out
 }

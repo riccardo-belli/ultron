@@ -198,7 +198,7 @@ fn read_text(path: &Path, audio: &Path) -> Result<String> {
     let missing = || anyhow!("Manca il testo della voce: scrivi in {name} le parole che si sentono in {audio}.");
     let bytes = std::fs::read(path).map_err(|_| missing())?;
     let text = match bytes.as_slice() {
-        [0xFF, 0xFE, rest @ ..] => String::from_utf16(&rest.chunks_exact(2).map(|two| u16::from_le_bytes([two[0], two[1]])).collect::<Vec<_>>()).ok(),
+        [0xFF, 0xFE, rest @ ..] => String::from_utf16(&rest.as_chunks().0.iter().map(|two| u16::from_le_bytes(*two)).collect::<Vec<_>>()).ok(),
         [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8(rest.to_vec()).ok(),
         all => String::from_utf8(all.to_vec()).ok(),
     }.ok_or_else(|| anyhow!("{name} non si legge. Salvalo di nuovo scegliendo la codifica UTF-8."))?;
