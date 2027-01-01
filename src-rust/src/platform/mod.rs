@@ -9,11 +9,11 @@ pub(crate) mod windows;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::region;
 #[cfg(target_os = "macos")]
-pub use macos::{active, all_windows, at, click_at, close_window, draw, end_loans, expect_moves, focused_holds, full_screen_elsewhere, give_focus, hands_off, hover, in_field, lend_clipboard, paste, pointer, press, raise_window, snapshot, system_asks, trash, uncovered, writes, Loan, Native};
+pub use macos::{active, all_windows, at, click_at, close_window, draw, end_loans, expect_moves, focused_holds, full_screen_elsewhere, give_focus, hands_off, hover, in_field, lend_clipboard, paste, pointer, press, raise_window, responds, snapshot, system_asks, trash, uncovered, writes, Loan, Native};
 #[cfg(windows)]
 pub(crate) use windows::region;
 #[cfg(windows)]
-pub use windows::{active, all_windows, at, click_at, close_window, draw, end_loans, expect_moves, focused_holds, full_screen_elsewhere, give_focus, hands_off, hover, in_field, lend_clipboard, letting, paste, pointer, press, raise_window, snapshot, system_asks, track_overlay, track_widget, trash, uncovered, writes, Loan, Native, TAG};
+pub use windows::{active, all_windows, at, click_at, close_window, draw, end_loans, expect_moves, focused_holds, full_screen_elsewhere, give_focus, hands_off, hover, in_field, lend_clipboard, letting, paste, pointer, press, raise_window, responds, snapshot, system_asks, track_overlay, track_widget, trash, uncovered, writes, Loan, Native, TAG};
 #[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) mod unsupported;
 #[cfg(not(any(windows, target_os = "macos")))]

@@ -751,6 +751,23 @@ impl Motore {
         tokio::task::spawn_blocking(platform::all_windows).await.unwrap_or_default()
     }
 
+    /// La finestra davanti è di quell'app e risponde, per tre volte di fila: mentre si prepara lo fa a tratti.
+    pub async fn risponde(&self, app: &str) -> bool {
+        if !cfg!(windows) {
+            return true;
+        }
+        for volta in 0..3 {
+            if volta > 0 {
+                tokio::time::sleep(Duration::from_millis(120)).await;
+            }
+            let Some(finestra) = self.finestre().await.into_iter().next().filter(|f| f.app.eq_ignore_ascii_case(app)) else { return false };
+            if !tokio::task::spawn_blocking(move || platform::responds(&finestra)).await.unwrap_or(false) {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Le finestre a tutto schermo negli altri spazi: si raggiungono aprendo la loro app.
     pub async fn altrove(&self) -> Vec<WindowInfo> {
         tokio::task::spawn_blocking(platform::full_screen_elsewhere).await.unwrap_or_default()

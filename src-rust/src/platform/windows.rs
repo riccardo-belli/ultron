@@ -28,7 +28,7 @@ use std::{
 pub(crate) mod apps;
 mod field;
 mod see;
-pub use apps::{active, all_windows, close_window, full_screen_elsewhere, give_focus, raise_window, system_asks, trash};
+pub use apps::{active, all_windows, close_window, full_screen_elsewhere, give_focus, raise_window, responds, system_asks, trash};
 pub use field::{end_loans, focused_holds, in_field, lend_clipboard, paste, Loan};
 pub use see::{at, pointer, snapshot, uncovered};
 use apps::{executable, foreground, launch};

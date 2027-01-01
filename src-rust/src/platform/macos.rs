@@ -192,6 +192,10 @@ fn reach(w: &WindowInfo, points: &[(f64, f64)]) -> Result<Option<LetThrough>> {
     }
     Ok(through)
 }
+/// Only Windows can tell.
+pub fn responds(_: &WindowInfo) -> bool {
+    true
+}
 /// Gives the keyboard back to the window in front when our own bar was the last thing used. It never
 /// takes it from an app the user went to.
 pub fn give_focus(w: &WindowInfo) -> bool {
