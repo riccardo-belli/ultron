@@ -331,7 +331,9 @@ mod live {
                 t.asked.lock().unwrap().clear();
                 thread::sleep(Duration::from_millis(600));
                 t.key(&w, "back")?;
-                let f = wait(8., || t.read().ok().filter(|f| target(f, "Come nasce un vulcano").is_ok())).context("no way back")?;
+                ensure!(wait(8., || Native.launch_info_auto().ok().filter(|i| !i.document.contains("/cerca"))).is_some(), "no way back");
+                thread::sleep(Duration::from_millis(600));
+                let f = wait(8., || t.read().ok().filter(|f| target(f, "Come nasce un vulcano").is_ok())).context("the first page cannot be read")?;
                 let link = target(&f, "Come nasce un vulcano")?;
                 let under = platform::at(link.rect.center().0, link.rect.center().1).context("nothing under the pointer")?;
                 ensure!(under.label.contains("vulcano"), "under the pointer: {under:?}");
