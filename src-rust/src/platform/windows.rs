@@ -365,8 +365,103 @@ fn chord(held: &[VIRTUAL_KEY], code: VIRTUAL_KEY) -> Result<()> {
     }
     done.and(up)
 }
-fn letter(unit: u16) -> [INPUT; 2] {
-    [key(VIRTUAL_KEY(0), unit, false), key(VIRTUAL_KEY(0), unit, true)]
+/// How one character reaches the app in front.
+enum Stroke {
+    /// A key of its keyboard, like a person would.
+    Key([INPUT; 2], bool),
+    /// A character its keyboard does not have. Two of these in the queue of a busy app can both come out as
+    /// the last one: the new Notepad of Windows 11 does it. They need time around them.
+    Apart(Vec<INPUT>),
+}
+/// The keyboard of the app in front, which can speak another language than ours.
+struct Keyboard {
+    layout: HKL,
+    capitals: bool,
+}
+impl Keyboard {
+    fn in_front() -> Self {
+        Self {
+            layout: unsafe { GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), None)) },
+            // Only a thread that has read no key yet sees Caps Lock as it is now.
+            capitals: thread::spawn(|| unsafe { GetKeyState(VK_CAPITAL.0 as i32) } & 1 == 1).join().unwrap_or(false),
+        }
+    }
+    fn stroke(&self, c: char) -> Stroke {
+        let mut units = [0u16; 2];
+        let units: &[u16] = c.encode_utf16(&mut units);
+        let found = if units.len() == 1 && !c.is_control() { self.find(units[0]) } else { None };
+        if let Some((code, shift)) = found {
+            let scan = unsafe { MapVirtualKeyExW(code as u32, MAPVK_VK_TO_VSC, Some(self.layout)) } as u16;
+            let press = |up: bool| {
+                let mut input = key(VIRTUAL_KEY(code), 0, up);
+                input.Anonymous.ki.wScan = scan;
+                input
+            };
+            return Stroke::Key([press(false), press(true)], shift);
+        }
+        Stroke::Apart(units.iter().flat_map(|unit| [key(VIRTUAL_KEY(0), *unit, false), key(VIRTUAL_KEY(0), *unit, true)]).collect())
+    }
+    /// The key that writes this character, and whether it takes Shift. Not one that waits for the next key,
+    /// like an accent, nor one that needs AltGr.
+    fn find(&self, unit: u16) -> Option<(u16, bool)> {
+        let found = unsafe { VkKeyScanExW(unit, self.layout) };
+        let (code, state) = (found as u16 & 0xff, found as u16 >> 8);
+        if found == -1 || state > 1 {
+            return None;
+        }
+        let writes = |shift: bool| unsafe {
+            let (mut down, mut out) = ([0u8; 256], [0u16; 4]);
+            down[VK_SHIFT.0 as usize] = if shift { 0x80 } else { 0 };
+            down[VK_CAPITAL.0 as usize] = u8::from(self.capitals);
+            let scan = MapVirtualKeyExW(code as u32, MAPVK_VK_TO_VSC, Some(self.layout));
+            // 4: only asks, without touching the accent the user may have just pressed.
+            ToUnicodeEx(code as u32, scan, &down, &mut out, 4, Some(self.layout)) == 1 && out[0] == unit
+        };
+        [state == 1, state != 1].into_iter().find(|shift| writes(*shift)).map(|shift| (code, shift))
+    }
+}
+/// Writes in the field with the cursor. `before` runs ahead of every few characters and can stop it.
+fn write(text: &str, before: &mut dyn FnMut(usize) -> Result<()>) -> Result<()> {
+    const AROUND: Duration = Duration::from_millis(40);
+    let keyboard = Keyboard::in_front();
+    let mut sent = 0;
+    let mut waiting: Vec<INPUT> = Vec::new();
+    let mut letters = 0;
+    let mut flush = |waiting: &mut Vec<INPUT>, letters: &mut usize| -> Result<()> {
+        if !waiting.is_empty() {
+            before(sent)?;
+            send(waiting)?;
+            sent += 1;
+            thread::sleep(Duration::from_millis(4));
+        }
+        waiting.clear();
+        *letters = 0;
+        Ok(())
+    };
+    for c in text.chars() {
+        match keyboard.stroke(c) {
+            Stroke::Key(press, shift) => {
+                let shifts = |up| shift.then(|| key(VK_SHIFT, 0, up));
+                waiting.extend(shifts(false).into_iter().chain(press).chain(shifts(true)));
+                letters += 1;
+                if letters == 16 {
+                    flush(&mut waiting, &mut letters)?;
+                }
+            }
+            Stroke::Apart(mut press) => {
+                flush(&mut waiting, &mut letters)?;
+                thread::sleep(AROUND);
+                flush(&mut press, &mut letters)?;
+                thread::sleep(AROUND);
+            }
+        }
+    }
+    flush(&mut waiting, &mut letters)
+}
+/// How many characters of this text the keyboard in front does not have.
+fn apart(text: &str) -> usize {
+    let keyboard = Keyboard::in_front();
+    text.chars().filter(|c| matches!(keyboard.stroke(*c), Stroke::Apart(_))).count()
 }
 fn mouse(flags: MOUSE_EVENT_FLAGS, x: f64, y: f64, data: i32) -> INPUT {
     let (ox, oy, w, h) = unsafe {
@@ -518,25 +613,14 @@ pub fn press(w: &WindowInfo, keys: &[Press], live: &dyn Fn() -> bool) -> Result<
         match press {
             Press::Key { code, flags } => chord(&modifiers(*flags), virtual_key(*code).context("Unknown key")?)?,
             Press::Text(text) => {
-                // The keyboard of the app in front, which can speak another language than ours.
-                let layout = unsafe { GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), None)) };
-                // Only a thread that has read no key yet sees Caps Lock as it is now.
-                let capitals = thread::spawn(|| unsafe { GetKeyState(VK_CAPITAL.0 as i32) } & 1 == 1).join().unwrap_or(false);
+                // Apps without fields read one key at a time.
+                let keyboard = Keyboard::in_front();
                 for c in text.chars() {
-                    // A letter of the keyboard is pressed as one: apps that follow the keys on their own do
-                    // not see the others.
-                    let mut unit = [0u16; 2];
-                    let units = c.encode_utf16(&mut unit);
-                    let on_keyboard = if units.len() == 1 { unsafe { VkKeyScanExW(units[0], layout) } } else { -1 };
-                    let (code, mut state) = (on_keyboard as u16 & 0xff, on_keyboard as u16 >> 8);
-                    if capitals && state <= 1 && c.is_ascii_alphabetic() {
-                        state ^= 1;
-                    }
-                    if on_keyboard != -1 && state <= 1 && (c.is_ascii() || !capitals) {
-                        chord(if state == 1 { &[VK_SHIFT] } else { &[] }, VIRTUAL_KEY(code))?;
-                    } else {
-                        for unit in units {
-                            send(&letter(*unit))?;
+                    match keyboard.stroke(c) {
+                        Stroke::Key([down, _], shift) => chord(if shift { &[VK_SHIFT] } else { &[] }, unsafe { down.Anonymous.ki.wVk })?,
+                        Stroke::Apart(press) => {
+                            send(&press)?;
+                            thread::sleep(Duration::from_millis(30));
                         }
                     }
                     thread::sleep(Duration::from_millis(18));
@@ -980,14 +1064,17 @@ impl DesktopDriver for Native {
                     chord(&[VK_CONTROL], VK_A)?;
                     thread::sleep(Duration::from_millis(25));
                 }
-                let units: Vec<u16> = text.encode_utf16().collect();
-                for (i, batch) in units.chunks(16).enumerate() {
+                // Many characters that are not on the keyboard, such as another alphabet, go in with one paste.
+                let pasted = apart(text) > 12 && {
                     front()?;
-                    if i > 0 && i % 4 == 0 {
-                        ensure!(focused(), "Typing destination is not a verified text field");
-                    }
-                    send(&batch.iter().flat_map(|unit| letter(*unit)).collect::<Vec<_>>())?;
-                    thread::sleep(Duration::from_millis(4));
+                    matches!(field::paste(win.pid, text), Pasted::Seen | Pasted::Sent)
+                };
+                if !pasted {
+                    write(text, &mut |i| {
+                        front()?;
+                        ensure!(i == 0 || i % 4 != 0 || focused(), "Typing destination is not a verified text field");
+                        Ok(())
+                    })?;
                 }
                 if *submit {
                     thread::sleep(Duration::from_millis(30));

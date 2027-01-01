@@ -157,6 +157,11 @@ fn scena(finestra: &WindowInfo) -> (f64, f64) {
     mano::sullo_schermo(&finestra.bounds, (38.0, 45.0))
 }
 
+/// Il foglio trovato è la finestra intera, dal titolo in giù: l'app non ha ancora disegnato niente.
+fn tutta_bianca(foglio: &Rect) -> bool {
+    foglio.y < 8.0 && foglio.h > 88.0 && foglio.w > 94.0
+}
+
 /// Blender non ha preso la riga, o l'utente si è messo in mezzo: la console non deve restare al posto della
 /// scena. Si aspetta che le mani siano ferme. Gli appunti dell'utente tornano quando la riga è stata letta:
 /// un Blender bloccato la incolla tardi, e al suo posto farebbe girare quello che aveva copiato lui.
@@ -907,6 +912,11 @@ impl Motore {
                 }
                 foto => foto?,
             };
+            // Paint di Windows 11 appena aperto è tutto bianco: il foglio si riconosce quando ci sono gli strumenti.
+            if cfg!(windows) && da.elapsed() < Duration::from_secs(6) && crate::mano::app_da_disegno(&foto.window.app) && self.foglio(&foto).await.is_some_and(|(r, _)| tutta_bianca(&r)) {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                continue;
+            }
             // Una pagina appena aperta è ancora vuota o a metà: chi la guarda adesso inventa.
             let ora = crate::elenco::nella_pagina(&foto);
             uguali = if prima.is_some_and(|p: usize| p.abs_diff(ora) <= p / 12) { uguali + 1 } else { 0 };
@@ -936,6 +946,14 @@ pub fn a_parole(errore: &anyhow::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn una_finestra_ancora_bianca_non_e_un_foglio() {
+        let r = |x, y, w, h| Rect { x, y, w, h };
+        assert!(tutta_bianca(&r(1.0, 4.0, 98.0, 94.0)));
+        // Paint vecchio, Paint di Windows 11, Paint a tutto schermo.
+        assert!(!tutta_bianca(&r(1.0, 18.0, 75.0, 74.0)) && !tutta_bianca(&r(12.0, 30.0, 75.0, 63.0)) && !tutta_bianca(&r(0.0, 13.0, 100.0, 85.0)));
+    }
 
     #[test]
     fn un_file_si_trova_per_nome() {

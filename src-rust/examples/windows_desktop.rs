@@ -61,6 +61,18 @@ mod live {
             thread::sleep(Duration::from_millis(120));
         }
     }
+    /// The app in front gets another keyboard, like with Windows and Space.
+    fn keyboard(layout: &str) -> Result<()> {
+        use windows::{core::HSTRING, Win32::{Foundation::{LPARAM, WPARAM}, UI::{Input::KeyboardAndMouse::{GetKeyboardLayout, LoadKeyboardLayoutW, KLF_ACTIVATE}, WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId, PostMessageW}}}};
+        unsafe {
+            let front = GetForegroundWindow();
+            let new = LoadKeyboardLayoutW(&HSTRING::from(layout), KLF_ACTIVATE)?;
+            PostMessageW(Some(front), 0x50, WPARAM(0), LPARAM(new.0 as isize))?;
+            let now = wait(3., || (GetKeyboardLayout(GetWindowThreadProcessId(front, None)) == new).then_some(()));
+            println!("     keyboard {layout}: {}", if now.is_some() { "in use" } else { "not taken by the app" });
+        }
+        Ok(())
+    }
     fn window(app: &str) -> Result<WindowInfo> {
         wait(25., || platform::all_windows().into_iter().next().filter(|w| w.app == app))
             .with_context(|| format!("{app} did not come to the front: {:?}", platform::all_windows().iter().map(|w| format!("{} «{}»", w.app, w.title)).collect::<Vec<_>>()))
@@ -168,9 +180,26 @@ mod live {
             let f = t.read()?;
             let sheet = f.targets.iter().filter(|x| x.editable).max_by(|a, b| (a.rect.w * a.rect.h).total_cmp(&(b.rect.w * b.rect.h))).context(format!("no sheet: {:?}", f.targets.iter().map(|t| (&t.role, &t.label)).collect::<Vec<_>>()))?.clone();
             let text = "Perché no? È così: l'AI parla, città e caffè 😀 {[@#]}";
-            t.act(&w, &sheet, Gesture::Type { text: text.into(), submit: false })?;
-            thread::sleep(Duration::from_millis(400));
-            ensure!(platform::focused_holds(w.pid, text), "the sheet holds something else");
+            let long = "Ciao Anna, domani alle 9:30 porto il contratto (quello nuovo) e 2 caffè: \"così\" ne parliamo con calma. Se piove c'è l'ufficio, altrimenti andiamo giù al bar; il totale è 1.250,00 € + IVA, cioè più o meno quello dell'anno scorso!";
+            let cyrillic = "Привет, как дела? Всё хорошо, спасибо.";
+            let writes = |text: &str| -> Result<()> {
+                let da = Instant::now();
+                t.act(&w, &sheet, Gesture::Type { text: text.into(), submit: false })?;
+                println!("     {} letters in {} ms", text.chars().count(), da.elapsed().as_millis());
+                if wait(3., || platform::focused_holds(w.pid, text).then_some(())).is_none() {
+                    anyhow::bail!("the sheet holds something else: {:?}", t.read()?.spans.iter().map(|s| s.text.clone()).collect::<Vec<_>>());
+                }
+                Ok(())
+            };
+            let clean = || -> Result<()> { platform::press(&w, &[Press::Key { code: 0, flags: 1 << 20 }, Press::Key { code: 51, flags: 0 }], &|| true) };
+            for (layout, name) in [("00000409", "US"), ("00000410", "Italian"), ("00020409", "US with accents")] {
+                keyboard(layout)?;
+                for text in [text, long, cyrillic] {
+                    clean()?;
+                    writes(text).with_context(|| format!("{name} keyboard"))?;
+                }
+            }
+            keyboard("00000409")?;
             ensure!(platform::in_field(w.pid), "the cursor is not in the sheet");
             shell("Set-Clipboard -Value 'quello che avevo copiato'")?;
             t.key(&w, "select_all")?;
@@ -220,7 +249,7 @@ mod live {
             Native.window_action("center", None)?;
             Ok(format!("{left:?} {full:?}"))
         });
-        t.run("covered", |t| {
+        t.run("covered", |_| {
             let over = "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.TopMost = $true; $f.StartPosition = 'Manual'; $f.SetBounds(200, 220, 300, 200); $f.BackColor = 'Red'; $f.Text = 'Sopra a tutto'; $t = New-Object Windows.Forms.Timer; $t.Interval = 9000; $t.Add_Tick({ $f.Close() }); $t.Start(); [void]$f.ShowDialog()";
             let mut form = std::process::Command::new("powershell.exe").args(["-NoProfile", "-Command", over]).spawn()?;
             let there = wait(15., || platform::all_windows().into_iter().find(|w| w.title == "Sopra a tutto")).context("the window on top did not come")?;
