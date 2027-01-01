@@ -1,4 +1,6 @@
-use anyhow::{anyhow, Context, Result};
+#[cfg(not(windows))]
+use anyhow::Context;
+use anyhow::{anyhow, Result};
 use libloading::Library;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::Path;
@@ -8,7 +10,10 @@ pub const TRANSCRIBE_OK: c_int = 0;
 pub const TRANSCRIBE_ERR_OUTPUT_REPETITION: c_int = 19;
 pub const TRANSCRIBE_BACKEND_AUTO: c_int = 0;
 pub const TRANSCRIBE_BACKEND_CPU: c_int = 1;
-pub const TRANSCRIBE_BACKEND_GPU: c_int = 2; // Metal
+/// Metal on a Mac. On Windows the library tries every graphics card through Vulkan, the dedicated ones first.
+pub const TRANSCRIBE_BACKEND_GPU: c_int = if cfg!(target_os = "macos") { 2 } else { TRANSCRIBE_BACKEND_AUTO };
+#[cfg(not(target_os = "macos"))]
+const TRANSCRIBE_BACKEND_VULKAN: c_int = 3;
 
 pub const TRANSCRIBE_ABI_MODEL_LOAD_PARAMS: c_int = 0;
 pub const TRANSCRIBE_ABI_SESSION_PARAMS: c_int = 1;
@@ -231,10 +236,10 @@ impl SttModelFamily {
     }
 
     fn uses_cohere_tail(self) -> bool {
-        cfg!(any(target_os = "linux", target_os = "macos")) && self == Self::CohereTranscribe2
+        self == Self::CohereTranscribe2
     }
 
-    /// Cohere on Linux, Parakeet Ultra and Qwen3 wait for at least 1.5x as much new audio as the previous
+    /// Cohere, Parakeet Ultra and Qwen3 wait for at least 1.5x as much new audio as the previous
     /// decode took, so synchronous partials don't build up a backlog on slower CPUs.
     fn decode_cadence(self, window_len: usize, last_decode: Duration) -> usize {
         let base = if window_len <= 48_000 {
@@ -416,6 +421,34 @@ fn join_clauses(left: &str, right: &str) -> String {
     }
 }
 
+#[cfg(not(windows))]
+fn open_library(path: &Path) -> Result<Library> {
+    unsafe { Library::new(path) }.with_context(|| format!("failed to load {}", path.display()))
+}
+
+/// Windows looks for the libraries that this one needs in the folder of the app. Here it looks next to
+/// the library and in the system, and never in the current folder or in PATH.
+#[cfg(windows)]
+fn open_library(path: &Path) -> Result<Library> {
+    use libloading::os::windows;
+    let flags = windows::LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | windows::LOAD_LIBRARY_SEARCH_DEFAULT_DIRS;
+    let path = std::path::absolute(path)?;
+    match unsafe { windows::Library::load_with_flags(&path, flags) } {
+        Ok(library) => Ok(library.into()),
+        Err(error) => Err(match missing_runtime() {
+            Some(name) => anyhow!("Manca {name}. Installa Microsoft Visual C++ Redistributable x64, poi riapri Ultron."),
+            None => anyhow::Error::new(error).context(format!("failed to load {}", path.display())),
+        }),
+    }
+}
+
+/// Microsoft's C++ libraries, which the speech ones need and a new PC may not have.
+#[cfg(windows)]
+fn missing_runtime() -> Option<&'static str> {
+    let system = std::env::var_os("SystemRoot").map_or_else(|| r"C:\Windows".into(), std::path::PathBuf::from).join("System32");
+    ["msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"].into_iter().find(|name| !system.join(name).is_file())
+}
+
 /// Safe Rust wrapper around native `transcribe.dll` for local streaming ASR
 /// (Moonshine Medium Streaming, Nemotron 3.5 Streaming, Parakeet, etc.).
 pub struct TranscribeEngine {
@@ -455,16 +488,55 @@ impl TranscribeEngine {
         // shaders, about a second, so it happens now and not on the first sentence.
         let metal = cfg.stt_model_path.to_ascii_lowercase().contains("cohere");
         let mut engine = if metal {
-            load(true).and_then(|mut engine| engine.run_oneshot(&[0.0; 16_000]).map(|_| engine)).or_else(|error| {
-                tracing::warn!("Speech stays on the CPU: {error:#}");
-                load(false)
-            })?
+            Self::load_quickest(load)?
         } else {
             load(cfg.use_vulkan)?
         };
         engine.cohere_vietnamese = cfg.cohere_vietnamese;
         engine.romanian_speech = cfg.romanian_speech;
         Ok(engine)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn load_quickest(load: impl Fn(bool) -> Result<Self>) -> Result<Self> {
+        load(true).and_then(|mut engine| engine.run_oneshot(&[0.0; 16_000]).map(|_| engine)).or_else(|error| {
+            tracing::warn!("Speech stays on the CPU: {error:#}");
+            load(false)
+        })
+    }
+
+    /// PCs differ a lot: a dedicated card is several times as fast as the processor, the graphics inside
+    /// an old one can be slower. Both are timed on a second of silence, unless the card is quick anyway.
+    #[cfg(not(target_os = "macos"))]
+    fn load_quickest(load: impl Fn(bool) -> Result<Self>) -> Result<Self> {
+        const QUICK: Duration = Duration::from_millis(250);
+        let timed = |gpu| -> Result<(Self, Duration)> {
+            let mut engine = load(gpu)?;
+            // The first run builds the shaders.
+            engine.run_oneshot(&[0.0; 16_000])?;
+            let started = Instant::now();
+            engine.run_oneshot(&[0.0; 16_000])?;
+            Ok((engine, started.elapsed()))
+        };
+        let gpu = match timed(true) {
+            Ok((engine, took)) if took <= QUICK => {
+                tracing::info!("Speech runs on the graphics card, {took:?} for a second of sound");
+                return Ok(engine);
+            }
+            // Over a gigabyte each, so one leaves before the other comes.
+            Ok((_, took)) => took,
+            Err(error) => {
+                tracing::info!("Speech stays on the CPU: {error:#}");
+                return load(false);
+            }
+        };
+        let (engine, cpu) = timed(false)?;
+        tracing::info!("A second of sound takes {gpu:?} on the graphics card and {cpu:?} on the CPU");
+        if cpu <= gpu {
+            return Ok(engine);
+        }
+        drop(engine);
+        timed(true).map(|(engine, _)| engine)
     }
 
     pub fn load(dll_path: &Path, model_path: &Path, n_threads: i32, use_vulkan: bool) -> Result<Self> {
@@ -476,11 +548,7 @@ impl TranscribeEngine {
         }
 
         // The ggml libraries sit next to libtranscribe
-
-        let lib = unsafe {
-            Library::new(dll_path)
-                .with_context(|| format!("failed to load {}", dll_path.display()))?
-        };
+        let lib = open_library(dll_path)?;
 
         unsafe {
             let fn_abi_size: FnAbiStructSize = *lib.get(b"transcribe_abi_struct_size\0")?;
@@ -529,6 +597,13 @@ impl TranscribeEngine {
                 .map(|p| CString::new(p.to_string_lossy().as_ref()).unwrap_or_default())
                 .unwrap_or_default();
             let _ = fn_init_backends(dir_c.as_ptr());
+            #[cfg(not(target_os = "macos"))]
+            if use_vulkan {
+                let fn_available: unsafe extern "C" fn(c_int) -> bool = *lib.get(b"transcribe_backend_available\0")?;
+                if !fn_available(TRANSCRIBE_BACKEND_VULKAN) {
+                    return Err(anyhow!("no graphics card with Vulkan"));
+                }
+            }
 
             let ver_ptr = fn_version();
             let version = if ver_ptr.is_null() {
@@ -1052,8 +1127,7 @@ mod tests {
         }
         assert_eq!(SttModelFamily::Qwen3Asr.decode_cadence(48_000, slow), 24_000);
         assert_eq!(SttModelFamily::ParakeetUltra.decode_cadence(48_000, slow), 24_000);
-        let cohere = if cfg!(any(target_os = "linux", target_os = "macos")) { 24_000 } else { 6_720 };
-        assert_eq!(SttModelFamily::CohereTranscribe2.decode_cadence(48_000, slow), cohere);
+        assert_eq!(SttModelFamily::CohereTranscribe2.decode_cadence(48_000, slow), 24_000);
         assert_eq!(SttModelFamily::MoonshineStreaming.decode_cadence(48_000, slow), 6_720);
     }
 

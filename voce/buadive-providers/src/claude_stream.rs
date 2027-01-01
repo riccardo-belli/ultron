@@ -1,4 +1,5 @@
 use crate::discovery::{account_env, resolve_executable, spawn_cli_command};
+use crate::family::Family;
 use crate::session_profile::{claude_assistant_args, claude_without_hooks, request_only, SessionProfile, TurnClock};
 use crate::types::{ChatImage, PermissionAnswer, PermissionRequest, TurnDelta, TurnRequest, TurnResponse};
 use anyhow::{anyhow, Context, Result};
@@ -9,7 +10,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin};
+use tokio::process::ChildStdin;
 use tokio::sync::{mpsc, oneshot, Mutex};
 
 /// Shell-safe single-line base system prompt (no quotes/pipes/newlines so Windows `cmd.exe`
@@ -45,7 +46,7 @@ struct LiveClaudeProcess {
     effort: ReasoningEffort,
     stdin: Arc<Mutex<ChildStdin>>,
     active_turn: Arc<Mutex<Option<ActiveClaudeTurn>>>,
-    child: Arc<Mutex<Option<Child>>>,
+    child: Arc<Mutex<Option<Family>>>,
     turns_sent: usize,
     last_system_prompt: String,
     clock: Arc<TurnClock>,
@@ -131,6 +132,7 @@ impl LiveClaudeProcess {
 
         let mut child = cmd
             .spawn()
+            .map(Family::of)
             .with_context(|| format!("failed to spawn {} stream-json", exe.display()))?;
         let stdin = Arc::new(Mutex::new(child.stdin.take().unwrap()));
         let stdout = child.stdout.take().unwrap();
@@ -779,13 +781,30 @@ mod tests {
     use std::path::Path;
 
     /// Wraps a Python script in something that can be started like the Claude CLI.
+    #[cfg(unix)]
     fn python_shim(script: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let shim = script.with_extension("sh");
+        std::fs::write(&shim, format!("#!/bin/sh\nexec python3 \"{}\" \"$@\"\n", script.display())).unwrap();
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+        shim
+    }
+
+    /// A launcher like those of npm, so the arguments also pass through `cmd.exe`.
+    #[cfg(windows)]
+    fn python_shim(script: &Path) -> PathBuf {
+        let shim = script.with_extension("cmd");
+        std::fs::write(&shim, format!("@python -X utf8 \"{}\" %*\r\n", script.display())).unwrap();
+        shim
+    }
+
+    fn is_running(pid: &str) -> bool {
+        #[cfg(unix)]
+        return std::process::Command::new("ps").args(["-p", pid]).output().unwrap().status.success();
+        #[cfg(windows)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            let shim = script.with_extension("sh");
-            std::fs::write(&shim, format!("#!/bin/sh\nexec python3 \"{}\" \"$@\"\n", script.display())).unwrap();
-            std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
-            shim
+            let list = std::process::Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output().unwrap();
+            String::from_utf8_lossy(&list.stdout).split_whitespace().any(|word| word == pid)
         }
     }
 
@@ -858,7 +877,6 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn stopping_an_assistant_asks_claude_to_end_its_tool_and_then_ends_the_process() {
         let dir = std::env::temp_dir().join(format!("buadive-mock-claude-{}", uuid::Uuid::new_v4()));
@@ -886,7 +904,7 @@ time.sleep(60)
         client.cancel_active_turn().await;
         let log = || std::fs::read_to_string(dir.join("log.txt")).unwrap_or_default();
         let pid = log().lines().next().unwrap().trim_start_matches("pid ").to_string();
-        let alive = || std::process::Command::new("ps").args(["-p", &pid]).output().unwrap().status.success();
+        let alive = || is_running(&pid);
         let deadline = Instant::now() + Duration::from_secs(10);
         while alive() && Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -954,7 +972,6 @@ for line in sys.stdin:
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn stopping_refuses_the_open_questions_first() {
         let dir = std::env::temp_dir().join(format!("buadive-mock-claude-{}", uuid::Uuid::new_v4()));
