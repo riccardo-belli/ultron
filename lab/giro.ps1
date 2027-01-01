@@ -9,6 +9,8 @@ git log --oneline -1 | Out-File esiti/commit.txt
 Get-Process | Where-Object MainWindowTitle | Format-Table Id, Name, MainWindowTitle -AutoSize | Out-File esiti/finestre.txt
 Get-Process WWAHost, CloudExperienceHostBroker, UserOOBEBroker, wsl -ErrorAction SilentlyContinue | Stop-Process -Force
 Get-Process msedge, chrome, firefox, mspaint, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+# Su ARM ogni tanto compare da sola la finestra che chiede di aggiornare WSL e copre le altre.
+$guardia = Start-Process pwsh -ArgumentList '-NoProfile -Command "while ($true) { Get-Process wsl -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 400 }"' -WindowStyle Hidden -PassThru
 function Passo($nome, $minuti, $file, $argomenti) {
     $da = Get-Date
     $p = Start-Process -FilePath $file -ArgumentList $argomenti -NoNewWindow -PassThru -RedirectStandardOutput "esiti/$nome.txt" -RedirectStandardError "esiti/$nome.err.txt"
@@ -43,13 +45,13 @@ $env:ULTRON_NOTE = $note
 Remove-Item env:ULTRON_NOTE
 Pulisci
 if ($env:PROCESSOR_ARCHITECTURE -eq 'AMD64') {
-    Passo 'blender' 12 'powershell' '-NoProfile -ExecutionPolicy Bypass -File lab/blender.ps1'
+    Passo 'blender' 12 'pwsh' '-NoProfile -File lab/blender.ps1'
     ./lab/app.ps1 -Nome scena -Passi lab/passi-blender.json -Programma $u -Minuti 5
     Copy-Item "$env:LOCALAPPDATA/Ultron/blender/*.json" esiti/scena -ErrorAction SilentlyContinue
     Get-Process blender -ErrorAction SilentlyContinue | Stop-Process -Force
     Pulisci
 }
-Passo 'casse' 4 'powershell' '-NoProfile -ExecutionPolicy Bypass -File lab/casse.ps1'
+Passo 'casse' 4 'pwsh' '-NoProfile -File lab/casse.ps1'
 Passo 'compila-registra' 20 'cargo' "build --target $t -p buadive-voice --example registra"
 ./lab/app.ps1 -Nome audio -Passi lab/passi-audio.json -Programma $u -Suona
 Pulisci
@@ -72,3 +74,4 @@ Pulisci
 Passo 'prove' 40 'cargo' "test --target $t --workspace --no-fail-fast"
 rustup component add clippy *> esiti/clippy-metti.txt
 Passo 'clippy' 25 'cargo' "clippy --target $t --workspace --all-targets"
+Stop-Process $guardia.Id -Force -ErrorAction SilentlyContinue
