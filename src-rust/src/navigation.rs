@@ -208,7 +208,11 @@ pub fn installed_application(raw: &str) -> Option<String> {
         }
         found
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        crate::platform::windows::apps::installed(raw)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = raw;
         None

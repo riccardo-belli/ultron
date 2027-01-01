@@ -5,15 +5,15 @@ use std::sync::Arc;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::region;
 #[cfg(target_os = "macos")]
-pub use macos::{active, all_windows, at, click_at, close_window, draw, end_loans, expect_moves, focused_holds, full_screen_elsewhere, give_focus, hands_off, hover, in_field, lend_clipboard, paste, pointer, press, raise_window, snapshot, system_asks, trash, uncovered, writes, Loan, Native, Pasted, Pointer, Press};
+pub use macos::{active, all_windows, at, click_at, close_window, draw, end_loans, expect_moves, focused_holds, full_screen_elsewhere, give_focus, hands_off, hover, in_field, lend_clipboard, paste, pointer, press, raise_window, snapshot, system_asks, trash, uncovered, writes, Loan, Native};
 #[cfg(windows)]
 pub(crate) use windows::region;
 #[cfg(windows)]
-pub use windows::Native;
+pub use windows::{active, all_windows, at, click_at, close_window, draw, end_loans, expect_moves, focused_holds, full_screen_elsewhere, give_focus, hands_off, hover, in_field, lend_clipboard, letting, paste, pointer, press, raise_window, snapshot, system_asks, track_overlay, track_widget, trash, uncovered, writes, Loan, Native, TAG};
 #[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) mod unsupported;
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -21,6 +21,41 @@ pub use unsupported::Native;
 #[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn region() -> String {
     String::new()
+}
+
+/// Where the pointer is and what the user is pointing at.
+#[derive(serde::Deserialize, Default, Clone, Debug)]
+#[serde(default)]
+pub struct Pointer {
+    pub x: f64,
+    pub y: f64,
+    pub display: u32,
+    pub app: String,
+    pub window: String,
+    pub role: String,
+    pub label: String,
+    pub rect: Rect,
+    /// The app in front and its window, where the selection is. The pointer may be over another one.
+    pub front: String,
+    pub front_window: String,
+    /// The text selected in the front app. Empty for a private window.
+    pub selected: String,
+}
+/// A key of an app's own shortcuts, or a few letters typed one at a time. The codes are those of a Mac keyboard.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Press {
+    Key { code: i32, flags: u64 },
+    Text(String),
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pasted {
+    /// The field shows the text.
+    Seen,
+    /// Sent to a field that cannot be read back.
+    Sent,
+    WindowChanged,
+    NoField,
+    Terminal,
 }
 
 /// What this build can do on this operating system. The interface, error
@@ -93,8 +128,8 @@ pub fn capabilities() -> Capabilities {
             screen_capture: true,
             tab_batches: false,
             displays: false,
-            window_actions: false,
-            system_commands: false,
+            window_actions: true,
+            system_commands: true,
             grok_composer: false,
             credential_store: true,
             global_shortcut: true,
