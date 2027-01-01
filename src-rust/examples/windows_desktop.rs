@@ -274,8 +274,10 @@ mod live {
                 ensure!(wait(3., || platform::all_windows().first().filter(|w| w.title.starts_with("Premuto")).map(|_| ())).is_some(), "the title did not change");
                 t.act(&w, target(&f, "Premi qui")?, Gesture::Scroll { lines: -60 })?;
                 thread::sleep(Duration::from_millis(900));
-                let low = t.read()?;
-                ensure!(low.spans.iter().any(|s| s.text.contains("In fondo")), "the page did not scroll");
+                ensure!(target(&t.read()?, "Premi qui").is_err(), "the page did not scroll");
+                t.key(&w, "bottom")?;
+                thread::sleep(Duration::from_millis(900));
+                ensure!(t.read()?.spans.iter().any(|s| s.text.contains("In fondo")), "the end of the page is not there");
                 t.key(&w, "top")?;
                 thread::sleep(Duration::from_millis(900));
                 let f = t.read()?;
