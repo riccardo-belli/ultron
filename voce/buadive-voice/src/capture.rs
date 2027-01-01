@@ -46,7 +46,7 @@ enum VoiceCmd {
 
 /// Enumerates all Windows WASAPI input microphones (deduplicated, with the system default listed first).
 pub fn list_input_devices() -> Vec<String> {
-    let host = cpal::default_host();
+    let host = crate::sound_host();
     let default_name = host
         .default_input_device()
         .and_then(|d| d.name().ok());
@@ -68,7 +68,7 @@ pub fn list_input_devices() -> Vec<String> {
 }
 
 fn select_input_device(preferred: Option<&str>) -> Result<cpal::Device> {
-    let host = cpal::default_host();
+    let host = crate::sound_host();
     if let Some(target) = preferred.map(str::trim).filter(|s| !s.is_empty()) {
         if let Ok(devs) = host.input_devices() {
             for d in devs {
@@ -1631,7 +1631,7 @@ fn is_filler_noise(text: &str) -> bool {
 /// resamples to 16 kHz, and reports device info, sample count, ambient/peak RMS, and Silero neural VAD probabilities.
 pub fn probe_microphone(duration_ms: u64) -> Result<String> {
     let cfg = buadive_core::VoiceConfig::default();
-    let host = cpal::default_host();
+    let host = crate::sound_host();
     let device = host
         .default_input_device()
         .ok_or_else(|| anyhow!("no default microphone found"))?;

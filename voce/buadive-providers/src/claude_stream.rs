@@ -884,7 +884,7 @@ for line in sys.stdin:
         let script = dir.join("mock_claude.py");
         // Notes what it receives while a tool runs, and never answers.
         std::fs::write(&script, r#"import sys, json, os, time
-log = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "log.txt"), "a")
+log = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "log.txt"), "a", newline="\n")
 log.write(f"pid {os.getpid()}\n"); log.flush()
 for line in sys.stdin:
     msg = json.loads(line)
@@ -978,7 +978,7 @@ for line in sys.stdin:
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("mock_claude.py");
         std::fs::write(&script, r#"import sys, json, os
-log = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "log.txt"), "a")
+log = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "log.txt"), "a", newline="\n")
 sys.stdin.readline()
 print(json.dumps({"type":"control_request","request_id":"p1","request":{"subtype":"can_use_tool","tool_name":"Write","input":{}}}), flush=True)
 for line in sys.stdin:

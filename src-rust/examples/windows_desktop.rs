@@ -220,14 +220,15 @@ mod live {
             Native.window_action("center", None)?;
             Ok(format!("{left:?} {full:?}"))
         });
-        t.run("paint", |_| {
+        t.run("paint", |t| {
+            let keep = |name: &str, f: &Frame| std::fs::write(t.folder.join(name), base64::engine::general_purpose::STANDARD.decode(&f.jpeg).unwrap_or_default());
             Native.open_app("Paint")?;
             let w = window("Paint")?;
             Native.window_action("maximize", None)?;
             thread::sleep(Duration::from_millis(2500));
             let f = Native.observe(true)?;
+            keep("paint-blank.jpg", &f)?;
             let (sheet, used) = platform::sheet(&f.jpeg).context("no sheet found in the picture")?;
-            ensure!(!used, "the sheet is not blank");
             let w = window("Paint").unwrap_or(w);
             let b = w.bounds;
             let on = |x: f64, y: f64| (b.x + b.w * (sheet.x + sheet.w * x) / 100., b.y + b.h * (sheet.y + sheet.h * y) / 100.);
@@ -240,9 +241,12 @@ mod live {
             platform::draw(&w, &house, &|| true)?;
             thread::sleep(Duration::from_millis(400));
             let after = Native.observe(true)?;
+            keep("paint-drawn.jpg", &after)?;
             let drawn = platform::sheet(&after.jpeg).context("the sheet is gone")?;
             ensure!(drawn.1, "nothing was drawn: {drawn:?}");
+            t.picture("paint-drawn-screen");
             platform::press(&w, &[Press::Key { code: 6, flags: CTRL }], &|| true)?;
+            ensure!(!used, "the sheet was not blank: {sheet:?}");
             Ok(format!("sheet {sheet:?}, {} targets, {} ms", f.targets.len(), f.clocks.ax_scan))
         });
         for browser in ["Microsoft Edge", "Google Chrome", "Firefox"] {
@@ -270,8 +274,10 @@ mod live {
                 ensure!(wait(3., || platform::all_windows().first().filter(|w| w.title.starts_with("Premuto")).map(|_| ())).is_some(), "the title did not change");
                 t.act(&w, target(&f, "Premi qui")?, Gesture::Scroll { lines: -60 })?;
                 thread::sleep(Duration::from_millis(900));
-                let low = t.read()?;
-                ensure!(low.spans.iter().any(|s| s.text.contains("In fondo")), "the page did not scroll");
+                ensure!(target(&t.read()?, "Premi qui").is_err(), "the page did not scroll");
+                t.key(&w, "bottom")?;
+                thread::sleep(Duration::from_millis(900));
+                ensure!(t.read()?.spans.iter().any(|s| s.text.contains("In fondo")), "the end of the page is not there");
                 t.key(&w, "top")?;
                 thread::sleep(Duration::from_millis(900));
                 let f = t.read()?;
