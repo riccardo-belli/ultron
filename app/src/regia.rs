@@ -1328,8 +1328,20 @@ impl Regia {
             anyhow::ensure!(da.elapsed() < Duration::from_secs(6), "Blender non è venuto davanti");
             tokio::time::sleep(Duration::from_millis(90)).await;
         }
-        // Appena acceso la finestra c'è già, ma i tasti non li sente ancora.
+        // Appena acceso la finestra c'è già, ma i tasti non li sente ancora. La prima volta su Windows prepara la
+        // scheda video e può metterci una decina di secondi.
         tokio::time::sleep(Duration::from_millis(if acceso { 250 } else { 1800 })).await;
+        let da = Instant::now();
+        let mut lenta = false;
+        while !self.motore.risponde(NOME).await {
+            anyhow::ensure!(self.vale(giro), "stopped");
+            anyhow::ensure!(da.elapsed() < Duration::from_secs(40), "Blender non risponde");
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            lenta = true;
+        }
+        if lenta {
+            tokio::time::sleep(Duration::from_millis(900)).await;
+        }
         Ok(None)
     }
 

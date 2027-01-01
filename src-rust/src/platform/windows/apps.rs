@@ -295,6 +295,10 @@ pub fn give_focus(w: &WindowInfo) -> bool {
         ours && foreground().is_ok_and(|now| same_window(&now, w)) && bring(hwnd(w))
     }
 }
+/// The app reads what it is sent. One that is still opening has a window already and reads nothing.
+pub fn responds(w: &WindowInfo) -> bool {
+    unsafe { SendMessageTimeoutW(hwnd(w), WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 250, None).0 != 0 }
+}
 /// That app is the one in use.
 pub fn active(process: u32) -> bool {
     unsafe {
