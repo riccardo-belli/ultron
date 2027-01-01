@@ -4,6 +4,8 @@ Remove-Item -Recurse -Force esiti -ErrorAction SilentlyContinue
 New-Item -ItemType Directory esiti | Out-Null
 $t = 'x86_64-pc-windows-msvc'
 git log --oneline -1 | Out-File esiti/commit.txt
+./lab/prepara.ps1 *> esiti/prepara.txt
+Get-Process msedge, chrome, firefox, mspaint -ErrorAction SilentlyContinue | Stop-Process -Force
 function Passo($nome, $minuti, $file, $argomenti) {
     $da = Get-Date
     $p = Start-Process -FilePath $file -ArgumentList $argomenti -NoNewWindow -PassThru -RedirectStandardOutput "esiti/$nome.txt" -RedirectStandardError "esiti/$nome.err.txt"
