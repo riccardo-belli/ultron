@@ -42,6 +42,13 @@ $env:ULTRON_NOTE = $note
 ./lab/app.ps1 -Nome note -Passi lab/passi-note.json -Programma $u
 Remove-Item env:ULTRON_NOTE
 Pulisci
+if ($env:PROCESSOR_ARCHITECTURE -eq 'AMD64') {
+    Passo 'blender' 12 'powershell' '-NoProfile -ExecutionPolicy Bypass -File lab/blender.ps1'
+    ./lab/app.ps1 -Nome scena -Passi lab/passi-blender.json -Programma $u -Minuti 5
+    Copy-Item "$env:LOCALAPPDATA/Ultron/blender/*.json" esiti/scena -ErrorAction SilentlyContinue
+    Get-Process blender -ErrorAction SilentlyContinue | Stop-Process -Force
+    Pulisci
+}
 Passo 'casse' 4 'powershell' '-NoProfile -ExecutionPolicy Bypass -File lab/casse.ps1'
 Passo 'compila-registra' 20 'cargo' "build --target $t -p buadive-voice --example registra"
 ./lab/app.ps1 -Nome audio -Passi lab/passi-audio.json -Programma $u -Suona

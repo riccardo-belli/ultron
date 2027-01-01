@@ -33,7 +33,7 @@ function rispondi(corpo) {
     nota(`--> ${JSON.stringify(detto)}`);
     return detto;
   }
-  const chi = /planner of a desktop automation/.test(sistema) ? 'motore' : /Sei Ultron/.test(sistema) ? 'ultron' : 'altro';
+  const chi = /planner of a desktop automation/.test(sistema) ? 'motore' : /Sei Ultron/.test(sistema) ? 'ultron' : /modellista 3D/.test(sistema) ? 'modellista' : 'altro';
   nota(`\n=== ${new Date().toISOString()} ${chi} ${corpo.model} «${richiesta}» passo ${passo}\n${ultimo.slice(-2500)}`);
   const trovata = risposte.find(r => (r.chi || 'ultron') === chi && r.se.test(chi === 'ultron' ? richiesta : ultimo));
   let detto = trovata ? trovata.passi[Math.min(passo, trovata.passi.length - 1)] : chi === 'ultron' ? 'DI: Questa non è nel copione.' : 'OK';
