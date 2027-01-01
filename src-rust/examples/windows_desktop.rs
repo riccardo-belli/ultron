@@ -329,8 +329,12 @@ mod live {
                 let all: Vec<_> = f.targets.iter().map(|t| format!("{}:{}", t.role, t.label)).collect();
                 ensure!(f.document.is_some(), "no document");
                 ensure!(platform::uncovered(w.pid, &target(&f, "Il caffè spiegato bene")?.rect), "the link is not covered");
-                t.act(&w, target(&f, "Accetta tutti")?, Gesture::Click)?;
-                let f = wait(4., || t.read().ok().filter(|f| target(f, "Accetta tutti").is_err())).context("the banner is still there")?;
+                let clicked = target(&f, "Accetta tutti")?.clone();
+                t.act(&w, &clicked, Gesture::Click)?;
+                let f = wait(4., || t.read().ok().filter(|f| target(f, "Accetta tutti").is_err())).with_context(|| match t.read() {
+                    Ok(f) => format!("the banner is still there: {:?} in {:?}, clicked {:?}", target(&f, "Accetta tutti"), f.window, clicked),
+                    Err(why) => format!("after the banner the page cannot be read: {why:#}"),
+                })?;
                 let reply = target(&f, "Aggiungi una risposta")?.clone();
                 platform::writes("Grazie mille");
                 t.act(&w, &reply, Gesture::Type { text: "Grazie mille".into(), submit: false })?;
