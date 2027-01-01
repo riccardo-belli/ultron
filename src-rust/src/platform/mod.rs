@@ -577,7 +577,8 @@ pub fn sheet(jpeg: &str) -> Option<(Rect, bool)> {
         }
     }
     let (area, mut left, mut top, mut right, mut bottom) = best;
-    if area * 100 < columns * rows * 12 {
+    // A drawing leaves only pieces of a small sheet. What counts is the whole of it, further down.
+    if area * 100 < columns * rows * 3 {
         return None;
     }
     // The tools above a sheet can be a white of their own, a shade darker, and touch it.
@@ -612,8 +613,11 @@ pub fn sheet(jpeg: &str) -> Option<(Rect, bool)> {
         let lines = (t..b).flat_map(|r| (l..e).map(move |c| r * columns + c)).filter(|&at| !white[at]).count();
         if lines * 4 <= size {
             // Paint draws its own pointer on the sheet: a mark of a few cells is not a drawing.
-            (left, top, right, bottom, used) = (l, t, e, b, lines > 6);
+            (left, top, right, bottom, used) = (l, t, e, b, lines > 12);
         }
+    }
+    if (right - left) * (bottom - top) * 100 < columns * rows * 12 {
+        return None;
     }
     let (sx, sy) = (100. / columns as f64, 100. / rows as f64);
     Some((Rect { x: left as f64 * sx, y: top as f64 * sy, w: (right - left) as f64 * sx, h: (bottom - top) as f64 * sy }, used))

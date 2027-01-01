@@ -40,12 +40,23 @@ li.arriva canvas { opacity: .4; }
 .usa:disabled { cursor: default; color: var(--terzo); background: none; }
 .usa.attiva:disabled { color: var(--testo); box-shadow: inset 0 0 0 1px var(--bordo); }
 form { display: grid; grid-template-columns: minmax(0, 1fr) 136px; gap: 12px 20px; margin-top: 32px; padding: 0 12px; }
-form label { grid-column: 1 / -1; font-weight: 500; }
+form label, form h2, form p { grid-column: 1 / -1; }
+form label, form h2 { font: inherit; font-weight: 500; }
+form p { max-width: 720px; margin-top: -8px; font-size: 13px; line-height: 20px; color: var(--secondo); text-wrap: pretty; }
 form a { color: var(--secondo); font-weight: 400; text-underline-offset: 3px; }
 form a:hover { color: var(--testo); }
-#link { height: 36px; padding: 0 12px; border: 1px solid var(--bordo); border-radius: 8px; background: #0f1012; color: var(--testo); font: inherit; font-size: 14px; }
-#link::placeholder { color: var(--terzo); }
-#link:focus-visible { outline: 2px solid var(--testo); outline-offset: 1px; }
+input, textarea { min-width: 0; height: 36px; padding: 0 12px; border: 1px solid var(--bordo); border-radius: 8px; background: #0f1012; color: var(--testo); font: inherit; font-size: 14px; }
+textarea { height: 84px; padding: 8px 12px; line-height: 20px; resize: vertical; }
+input::placeholder, textarea::placeholder { color: var(--terzo); }
+input:focus-visible, textarea:focus-visible, .file:focus-within { outline: 2px solid var(--testo); outline-offset: 1px; }
+.campi { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.campi textarea { grid-column: 1 / -1; }
+.file { position: relative; display: flex; align-items: center; height: 36px; padding: 0 12px; border: 1px solid var(--bordo); border-radius: 8px; background: #0f1012; color: var(--terzo); font-size: 14px; font-weight: 400; overflow: hidden; cursor: pointer; }
+.file.scelto { color: var(--testo); }
+.file span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.file input { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer; }
+#mia .usa { align-self: end; }
+li.rotta .nome { color: var(--secondo); }
 #stato { min-height: 24px; padding: 0 12px; margin-top: 24px; color: var(--secondo); }
 #stato.male { color: #f59a9a; }
 @media (max-width: 860px) {
@@ -54,6 +65,7 @@ form a:hover { color: var(--testo); }
   li { grid-template-columns: 44px minmax(0, 1fr) auto; gap: 12px 16px; padding: 16px 4px; }
   canvas { grid-column: 1 / -1; grid-row: 2; }
   .durata { display: none; }
+  form, .campi { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) { li, button { transition: none; } button:active { transform: none; } }
 </style>
@@ -70,7 +82,17 @@ form a:hover { color: var(--testo); }
     <input id="link" type="text" autocomplete="off" spellcheck="false" placeholder="Incolla qui il link della voce">
     <button class="usa" type="submit">Usa questa</button>
   </form>
-  <p id="stato" role="status">Il primo ascolto di una voce usa la tua chiave di Fish Audio, poi la registrazione resta sul Mac. Con «Usa questa» Ultron si riavvia con la voce nuova.</p>
+  <form id="mia">
+    <h2>La tua voce, da una registrazione</h2>
+    <p>Bastano da 10 a 30 secondi di parlato pulito, senza musica. Nel testo vanno le parole esatte che si sentono. La registrazione resta su questo computer e parte verso Fish Audio insieme a ogni frase. Usa la tua voce oppure quella di chi ti ha dato il permesso.</p>
+    <div class="campi">
+      <input id="nome" type="text" autocomplete="off" spellcheck="false" maxlength="60" placeholder="Nome della voce" aria-label="Nome della voce" required>
+      <label class="file" id="scegli"><span>Scegli la registrazione</span><input id="suono" type="file" accept=".mp3,.wav,.flac,.m4a,.opus" required></label>
+      <textarea id="parole" placeholder="Le parole che si sentono nella registrazione" aria-label="Le parole che si sentono nella registrazione" required></textarea>
+    </div>
+    <button class="usa" type="submit">Crea la voce</button>
+  </form>
+  <p id="stato" role="status">Il primo ascolto di una voce usa la tua chiave di Fish Audio, poi la registrazione resta su questo computer. Con «Usa questa» Ultron si riavvia con la voce nuova.</p>
 </main>
 <script>
 const PLAY = '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M5 2.6v12.8c0 .6.7 1 1.2.7l10-6.4c.5-.3.5-1 0-1.4l-10-6.4C5.7 1.6 5 2 5 2.6z"/></svg>';
@@ -81,7 +103,13 @@ const colore = (n) => stile.getPropertyValue(n).trim();
 const CHE = { 's3-pro': 'Il modello di partenza. Costa 15 dollari per milione di caratteri.', 'drama-3': 'Più teatrale, con più pause. Costa 50 dollari per milione di caratteri.' };
 let righe = [], inUso = null, modelloInUso = 's3-pro', modello = 's3-pro', occupata = false;
 
-const PERCHE = { 401: 'Fish Audio non riconosce la chiave. Controlla FISH_AUDIO_API_KEY nel file .env.', 402: 'Il credito di Fish Audio è finito.', 429: 'Troppe richieste a Fish Audio. Riprova fra qualche secondo.' };
+// Quando qualcosa non va, il perché lo scrive Ultron.
+async function chiedi(via, opzioni) {
+  const risposta = await fetch(via, opzioni).catch(() => { throw new Error('La pagina si è chiusa. Riaprila da «Scegli la voce».'); });
+  if (!risposta.ok) throw new Error((await risposta.json().catch(() => ({}))).errore || 'Qualcosa non ha funzionato. Riprova fra un momento.');
+  return risposta;
+}
+
 const PIATTA = { onda: Array(120).fill(0), durata: 1 };
 const orecchio = new OfflineAudioContext(1, 1, 8000);
 
@@ -102,16 +130,14 @@ async function prendi(r, quale) {
   if (r.prove[quale]) return true;
   r.li.classList.add('arriva'); r.ascolta.disabled = true;
   try {
-    const risposta = await fetch(r.voce.prove[quale]);
-    if (!risposta.ok) throw new Error(risposta.status);
-    const suono = await risposta.blob();
+    const suono = await (await chiedi(`/audio/${quale}/${encodeURIComponent(r.voce.scelta)}`)).blob();
     r.prove[quale] = { ...(await onda(suono)), suono: URL.createObjectURL(suono) };
     if (quale === modello) mostra(r);
     return true;
   } catch (e) {
-    stato(PERCHE[e.message] || 'Non riesco a farti sentire questa voce. Riprova fra un momento.', true);
+    stato(e instanceof DOMException ? 'La registrazione di questa voce non si apre. Riprova fra un momento.' : e.message, true);
     return false;
-  } finally { r.li.classList.remove('arriva'); r.ascolta.disabled = false; }
+  } finally { r.li.classList.remove('arriva'); r.ascolta.disabled = r.voce.rotta; }
 }
 
 function mostra(r) {
@@ -149,15 +175,17 @@ async function suona(r, da) {
 }
 
 function segna() {
-  righe.forEach((r, i) => {
-    const attiva = i === inUso && modello === modelloInUso;
+  righe.forEach((r) => {
+    const attiva = r.voce.scelta === inUso && modello === modelloInUso;
     r.usa.textContent = attiva ? 'In uso' : 'Usa questa';
     r.usa.classList.toggle('attiva', attiva);
-    r.usa.disabled = attiva || occupata;
+    r.usa.disabled = attiva || occupata || r.voce.rotta;
   });
-  const manda = $('altra').querySelector('button');
-  manda.textContent = 'Usa questa';
-  manda.disabled = occupata;
+  for (const [modulo, testo] of [['altra', 'Usa questa'], ['mia', 'Crea la voce']]) {
+    const manda = $(modulo).querySelector('button');
+    manda.textContent = testo;
+    manda.disabled = occupata;
+  }
 }
 
 function stato(testo, male) { $('stato').textContent = testo; $('stato').classList.toggle('male', !!male); }
@@ -168,18 +196,41 @@ async function usa(scelta, bottone) {
   bottone.textContent = 'Riavvio';
   stato('Riavvio Ultron con la voce nuova. Ci mette qualche secondo.');
   try {
-    const risposta = await fetch('/usa', { method: 'POST', body: `${modello} ${scelta}` });
-    if (!risposta.ok) throw new Error(risposta.status);
-    const esito = await risposta.json();
-    inUso = esito.in_uso; modelloInUso = esito.modello;
-    if (esito.acceso) stato(`Fatto. Ultron parla con la voce «${esito.nome}».${esito.italiana ? '' : " Su Fish Audio non è segnata come italiana: ascoltala, può avere l'accento."}`);
+    const esito = await (await chiedi('/usa', { method: 'POST', body: `${modello} ${scelta}` })).json();
+    inUso = esito.adesso.scelta; modelloInUso = esito.adesso.modello;
+    if (esito.acceso) stato(`Fatto. Ultron parla con la voce «${esito.adesso.nome}».${esito.italiana ? '' : " Su Fish Audio non è segnata come italiana: ascoltala, può avere l'accento."}`);
     else stato('La voce è salvata, ma Ultron non è ripartito. Aprilo da «Avvia Ultron».', true);
-  } catch (e) {
-    if (e.message === '400') stato('Non trovo una voce in quel link. Aprila su Fish Audio e copia l\'indirizzo della sua pagina.', true);
-    else stato('Non sono riuscito a cambiare la voce. Riprova fra un momento.', true);
-  }
+  } catch (e) { stato(e.message, true); }
   occupata = false; segna();
 }
+
+$('suono').addEventListener('change', () => {
+  const file = $('suono').files[0];
+  $('scegli').classList.toggle('scelto', !!file);
+  $('scegli').querySelector('span').textContent = file ? file.name : 'Scegli la registrazione';
+});
+
+$('mia').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const file = $('suono').files[0];
+  occupata = true; segna();
+  stato('Salvo la registrazione.');
+  try {
+    const audio = await new Promise((bene, male) => {
+      const lettore = new FileReader();
+      lettore.onload = () => bene(lettore.result.slice(lettore.result.indexOf(',') + 1));
+      lettore.onerror = () => male(new Error('La registrazione non si legge. Controlla il file.'));
+      lettore.readAsDataURL(file);
+    });
+    const nuova = { nome: $('nome').value, testo: $('parole').value, tipo: file.name.split('.').pop().toLowerCase(), audio };
+    const { scelta } = await (await chiedi('/crea', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(nuova) })).json();
+    $('mia').reset(); $('suono').dispatchEvent(new Event('change'));
+    await elenca(modello);
+    stato('La voce è pronta, in fondo all\'elenco. Ascoltala, poi premi «Usa questa».');
+    righe.find((r) => r.voce.scelta === scelta)?.li.scrollIntoView({ block: 'center' });
+  } catch (e) { stato(e.message, true); }
+  occupata = false; segna();
+});
 
 $('altra').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -200,29 +251,39 @@ function cambia(quale) {
 }
 document.querySelectorAll('.gruppo button').forEach((b) => b.addEventListener('click', () => cambia(b.dataset.modello)));
 
-fetch('/voci').then((r) => r.json()).then(({ voci, in_uso, nome, modello: scelto }) => {
-  inUso = in_uso; modelloInUso = scelto;
-  righe = voci.map((voce, i) => {
-    const li = document.createElement('li');
-    li.innerHTML = `<button class="ascolta"></button><div><div class="nome"></div><div class="tipo"></div></div><canvas></canvas><span class="durata"></span><button class="usa"></button>`;
-    const [ascolta, , tela, durata, bottone] = li.children;
-    li.querySelector('.nome').textContent = `${i + 1}. ${voce.nome}`;
-    li.querySelector('.tipo').textContent = voce.tipo;
-    const audio = new Audio(), r = { voce, audio, li, ascolta, tela, durata, usa: bottone, prove: {} };
-    const icona = () => { ascolta.innerHTML = audio.paused ? PLAY : PAUSA; ascolta.setAttribute('aria-label', `${audio.paused ? 'Ascolta' : 'Ferma'} ${voce.nome}`); li.classList.toggle('suona', !audio.paused); };
-    audio.addEventListener('play', () => { icona(); anima(r); });
-    audio.addEventListener('pause', icona);
-    audio.addEventListener('ended', () => { audio.currentTime = 0; icona(); disegna(r); });
-    ascolta.addEventListener('click', () => suona(r));
-    tela.addEventListener('click', (e) => suona(r, e.offsetX / tela.clientWidth));
-    bottone.addEventListener('click', () => usa(i, bottone));
-    icona();
-    $('voci').append(li);
-    return r;
-  });
-  cambia(scelto);
-  if (in_uso === null) stato(`Adesso parla con la voce «${nome}».`);
-  addEventListener('resize', () => righe.forEach(disegna));
-}).catch(() => stato('La pagina non trova le voci. Riaprila da «Scegli la voce».', true));
+function riga(voce, i) {
+  const li = document.createElement('li');
+  li.innerHTML = `<button class="ascolta"></button><div><div class="nome"></div><div class="tipo"></div></div><canvas></canvas><span class="durata"></span><button class="usa"></button>`;
+  const [ascolta, , tela, durata, bottone] = li.children;
+  li.classList.toggle('rotta', !!voce.rotta);
+  li.querySelector('.nome').textContent = `${i + 1}. ${voce.nome}`;
+  li.querySelector('.tipo').textContent = voce.tipo;
+  const audio = new Audio(), r = { voce, audio, li, ascolta, tela, durata, usa: bottone, prove: {} };
+  const icona = () => { ascolta.innerHTML = audio.paused ? PLAY : PAUSA; ascolta.setAttribute('aria-label', `${audio.paused ? 'Ascolta' : 'Ferma'} ${voce.nome}`); li.classList.toggle('suona', !audio.paused); };
+  audio.addEventListener('play', () => { icona(); anima(r); });
+  audio.addEventListener('pause', icona);
+  audio.addEventListener('ended', () => { audio.currentTime = 0; icona(); disegna(r); });
+  ascolta.addEventListener('click', () => suona(r));
+  ascolta.disabled = !!voce.rotta;
+  tela.addEventListener('click', (e) => { if (!voce.rotta) suona(r, e.offsetX / tela.clientWidth); });
+  bottone.addEventListener('click', () => usa(voce.scelta, bottone));
+  icona();
+  return r;
+}
+
+async function elenca(quale) {
+  const { voci, adesso } = await (await chiedi('/voci')).json();
+  inUso = adesso.scelta; modelloInUso = adesso.modello;
+  righe.forEach((r) => r.audio.pause());
+  righe = voci.map(riga);
+  $('voci').replaceChildren(...righe.map((r) => r.li));
+  cambia(quale || adesso.modello);
+  return adesso;
+}
+
+elenca().then((adesso) => {
+  if (adesso.scelta === null) stato(`Adesso parla con la voce «${adesso.nome}».`);
+}).catch((e) => stato(e.message, true));
+addEventListener('resize', () => righe.forEach(disegna));
 </script>
 </html>

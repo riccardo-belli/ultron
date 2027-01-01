@@ -21,8 +21,9 @@ case ${ULTRON_SENZA_POSTA:l} in (''|0|no|false|off) unset ULTRON_SENZA_POSTA ;; 
 mkdir -p "$dati"
 # La voce scelta nella pagina «Scegli la voce». Senza, vale quella scritta nell'app.
 if [[ -z $ULTRON_VOCE && -r "$dati/voce-scelta" ]]; then
-  read -r ULTRON_VOCE ULTRON_VOCE_MODELLO < "$dati/voce-scelta"
-  export ULTRON_VOCE ULTRON_VOCE_MODELLO
+  # La voce e poi il modello. Nel nome di una voce ci possono essere spazi: il modello è l'ultima parola.
+  read -r scelta < "$dati/voce-scelta"
+  export ULTRON_VOCE="${scelta% *}" ULTRON_VOCE_MODELLO="${scelta##* }"
 fi
 if lsof -t "$dati/aperto" >/dev/null 2>&1; then
   print "Ultron è già acceso: sta in alto, sotto la telecamera. Premi \\ due volte e parla."

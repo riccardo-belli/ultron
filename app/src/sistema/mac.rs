@@ -14,6 +14,8 @@ pub const NEL_DISCO: &[&str] = &["app", "pkg"];
 pub const IMMAGINE: &str = "dmg";
 /// Le finestre nuove vengono davanti da sole.
 pub const VENGONO_DAVANTI: bool = true;
+/// Com'è fatto un avvio nella cartella di Ultron.
+pub const AVVIO: &str = ".command";
 /// Dove si danno i permessi, nella barra.
 pub const PERMESSI: &str = "Impostazioni di Sistema, Privacy e sicurezza";
 pub const SCELTA_DEL_MICROFONO: &str = "Impostazioni, Suono";
@@ -128,6 +130,27 @@ pub fn installata(nome: &str) -> Option<String> {
 /// Un comando fra quelli che si aprono con un doppio clic nella cartella di Ultron.
 pub fn avvio(nome: &str) -> std::process::Command {
     let mut c = std::process::Command::new("/bin/zsh");
-    c.arg(format!("{nome}.command"));
+    c.arg(super::radice().join(nome));
     c
 }
+
+/// Chi tiene aperto il file di Ultron ed è partito come programma vero: di solito uno solo.
+fn accesi() -> Vec<String> {
+    let scritto = |c: &mut std::process::Command| c.output().map(|u| String::from_utf8_lossy(&u.stdout).into_owned()).unwrap_or_default();
+    let pid = scritto(std::process::Command::new("/usr/sbin/lsof").arg("-t").arg(dati().join("aperto")));
+    pid.split_whitespace().filter(|p| scritto(std::process::Command::new("/bin/ps").args(["-o", "command=", "-p", p])).contains("target/release/ultron")).map(str::to_owned).collect()
+}
+
+pub fn acceso() -> bool {
+    !accesi().is_empty()
+}
+
+/// Chiede a Ultron di chiudersi.
+pub fn spegni() {
+    for pid in accesi() {
+        let _ = std::process::Command::new("/bin/kill").args(["-TERM", &pid]).status();
+    }
+}
+
+/// Sul Mac basta il segnale di `spegni`.
+pub fn quando_si_spegne(_: impl FnOnce() + Send + 'static) {}
