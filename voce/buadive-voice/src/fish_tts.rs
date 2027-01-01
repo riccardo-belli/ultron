@@ -1572,4 +1572,43 @@ mod tests {
             }
         }
     }
+
+    /// Compares voices with the real service and plays nothing. `BUADIVE_LIVE_FISH_KEY` is the key,
+    /// `BUADIVE_LIVE_VOICES` a folder of recordings and `BUADIVE_LIVE_ID` an id of Fish Audio.
+    /// `BUADIVE_LIVE_OUT` is a folder for what they say.
+    #[tokio::test]
+    #[ignore = "calls api.fish.audio"]
+    async fn live_recordings_answer_as_fast_as_a_voice_of_fish_audio() {
+        const PHRASES: [&str; 8] = [
+            "Ciao, dimmi pure.", "Ecco la chat con papà.", "Ho aperto Blender e comincio a disegnare la casa.",
+            "Domani hai tre appuntamenti, il primo alle nove e mezza.", "Non trovo quella finestra. Vuoi che la riapra?",
+            "Ho finito la ricerca: la notizia della settimana è il nuovo modello di Google.",
+            "Il documento è salvato sulla scrivania, nella cartella dei progetti.", "Un attimo, ci penso.",
+        ];
+        let var = |name: &str| std::env::var(name).unwrap_or_default();
+        let folder = std::path::PathBuf::from(var("BUADIVE_LIVE_VOICES"));
+        let voices: Vec<String> = [var("BUADIVE_LIVE_ID")].into_iter().filter(|id| !id.is_empty())
+            .chain(crate::sample_voices(&folder).into_iter().inspect(|voice| println!("{voice:?}")).map(|voice| voice.choice)).collect();
+        let speaker = FishSpeaker::new(SpeechFeedbackGuard::default());
+        let cfg = |voice: &str| AppConfig {
+            fish_api_key: var("BUADIVE_LIVE_FISH_KEY"), fish_model: FISH_MODEL_PRO.into(), fish_voice_ultron: voice.into(),
+            voice_samples_dir: folder.clone(), ..AppConfig::default()
+        };
+        let mut times = vec![Vec::new(); voices.len()];
+        for (n, phrase) in PHRASES.iter().enumerate() {
+            for (voice, times) in voices.iter().zip(&mut times) {
+                let clip = speaker.synthesize(&cfg(voice), VoiceProfile::Ultron, phrase).await.unwrap();
+                assert!(is_audio(&clip.audio));
+                times.push((clip.total_ms, clip.ttfa_ms));
+                if let Some(out) = std::env::var_os("BUADIVE_LIVE_OUT") {
+                    std::fs::write(Path::new(&out).join(format!("{}-{n}.{FORMAT}", voice.replace(':', "-"))), &clip.audio).unwrap();
+                }
+            }
+        }
+        for (voice, mut times) in voices.iter().zip(times) {
+            times.sort_unstable();
+            println!("{voice}: ready after {} ms, at worst {} ms", times[times.len() / 2].0, times[times.len() - 1].0);
+        }
+        println!("{:.4} dollars", speaker.stats().estimated_usd);
+    }
 }
