@@ -1,0 +1,9 @@
+* { margin: 0; }
+html, body { height: 100%; background: transparent; overflow: hidden; }
+#foglio { display: block; width: 100vw; height: 100vh; }
+#foglio path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.alone { stroke: rgb(15 16 18 / 55%); stroke-width: 5; }
+.tratto { stroke: #ef4444; stroke-width: 2.5; }
+.bersaglio { animation: appare 140ms ease-out; }
+.va { opacity: 0; transition: opacity 180ms ease-out; }
+@keyframes appare { from { opacity: 0; } }

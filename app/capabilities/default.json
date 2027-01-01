@@ -1,0 +1,6 @@
+{
+  "identifier": "finestre",
+  "description": "Eventi locali e trascinamento della barra",
+  "windows": ["barra", "segni"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "core:window:allow-start-dragging"]
+}

@@ -1,0 +1,34 @@
+[package]
+name = "ultron"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Assistente vocale in italiano per Mac: comanda lo schermo, legge e riferisce"
+
+[dependencies]
+reflexdesk = { path = "../src-rust", default-features = false }
+buadive-core.workspace = true
+buadive-voice.workspace = true
+buadive-providers.workspace = true
+anyhow.workspace = true
+async-trait = "0.1"
+base64.workspace = true
+chrono.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = ["macos-private-api", "image-png", "tray-icon"] }
+tokio.workspace = true
+futures-util = "0.3"
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+objc2 = "0.6"
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+
+[build-dependencies]
+tauri-build = "2"
+
+[lints]
+workspace = true

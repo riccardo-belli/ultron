@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="it">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>La voce di Ultron</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --fondo: #17181b; --rialzo: #1f2124; --rialzo2: #26282c; --bordo: rgb(236 237 239 / 9%);
+  --testo: #ecedef; --secondo: #a3a6ad; --terzo: #8a8d96; --accento: #ef4444;
+  --curva: cubic-bezier(.2, 0, 0, 1);
+}
+* { box-sizing: border-box; margin: 0; }
+body { min-height: 100vh; display: flex; flex-direction: column; justify-content: center; padding: 48px 32px; background: var(--fondo); color: var(--testo); font: 400 15px/24px -apple-system, "SF Pro Text", system-ui, sans-serif; }
+main { width: 100%; max-width: 1040px; margin: 0 auto; }
+h1 { font: 500 32px/40px -apple-system, "SF Pro Display", system-ui, sans-serif; letter-spacing: -.01em; }
+.modelli { display: flex; align-items: center; gap: 16px; margin-top: 28px; padding: 0 12px; }
+.gruppo { display: flex; gap: 2px; padding: 2px; background: #0f1012; border-radius: 10px; }
+.gruppo button { height: 32px; padding: 0 14px; background: none; color: var(--secondo); }
+.gruppo button:hover { color: var(--testo); background: none; }
+.gruppo button[aria-pressed="true"] { color: var(--testo); background: var(--rialzo2); }
+#che { font-size: 13px; line-height: 20px; color: var(--secondo); }
+.frase { max-width: 720px; margin-top: 12px; color: var(--secondo); text-wrap: pretty; }
+ol { list-style: none; margin-top: 20px; padding: 0; border-top: 1px solid var(--bordo); }
+li { display: grid; grid-template-columns: 44px 232px minmax(0, 1fr) 40px 136px; align-items: center; gap: 20px; padding: 16px 12px; border-bottom: 1px solid var(--bordo); transition: background-color 120ms var(--curva); }
+li.suona { background: var(--rialzo); }
+.nome { font-weight: 500; }
+.tipo { font-size: 13px; line-height: 20px; color: var(--secondo); }
+.durata { font-size: 13px; color: var(--terzo); text-align: right; font-variant-numeric: tabular-nums; }
+canvas { display: block; width: 100%; height: 48px; cursor: pointer; border-radius: 4px; }
+button { font: 500 14px/20px -apple-system, "SF Pro Text", system-ui, sans-serif; border: 0; border-radius: 8px; color: var(--testo); background: var(--rialzo2); cursor: pointer; transition: background-color 120ms var(--curva), color 120ms var(--curva), transform 120ms var(--curva); }
+button:hover { background: #313438; }
+button:active { transform: scale(.97); }
+button:focus-visible, canvas:focus-visible { outline: 2px solid var(--testo); outline-offset: 2px; }
+.ascolta { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; }
+.ascolta svg { width: 18px; height: 18px; fill: currentColor; }
+.ascolta:disabled { cursor: default; color: var(--terzo); }
+li.arriva canvas { opacity: .4; }
+.usa { height: 36px; padding: 0 12px; }
+.usa:disabled { cursor: default; color: var(--terzo); background: none; }
+.usa.attiva:disabled { color: var(--testo); box-shadow: inset 0 0 0 1px var(--bordo); }
+form { display: grid; grid-template-columns: minmax(0, 1fr) 136px; gap: 12px 20px; margin-top: 32px; padding: 0 12px; }
+form label { grid-column: 1 / -1; font-weight: 500; }
+form a { color: var(--secondo); font-weight: 400; text-underline-offset: 3px; }
+form a:hover { color: var(--testo); }
+#link { height: 36px; padding: 0 12px; border: 1px solid var(--bordo); border-radius: 8px; background: #0f1012; color: var(--testo); font: inherit; font-size: 14px; }
+#link::placeholder { color: var(--terzo); }
+#link:focus-visible { outline: 2px solid var(--testo); outline-offset: 1px; }
+#stato { min-height: 24px; padding: 0 12px; margin-top: 24px; color: var(--secondo); }
+#stato.male { color: #f59a9a; }
+@media (max-width: 860px) {
+  body { padding: 32px 16px; justify-content: flex-start; }
+  h1 { font-size: 26px; line-height: 32px; }
+  li { grid-template-columns: 44px minmax(0, 1fr) auto; gap: 12px 16px; padding: 16px 4px; }
+  canvas { grid-column: 1 / -1; grid-row: 2; }
+  .durata { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { li, button { transition: none; } button:active { transform: none; } }
+</style>
+<main>
+  <h1>Scegli la voce di Ultron</h1>
+  <p class="frase">Dicono tutte la stessa cosa, con le esitazioni di chi sta pensando: «Mmh... allora, il video l'ho aperto. Marco però dice che sul codice l'intelligenza artificiale sbaglia ancora spesso. Eh, un po' ha ragione. Gli ho preparato due righe: vuoi sentirle, prima che le mandi?»</p>
+  <div class="modelli">
+    <div class="gruppo" role="group" aria-label="Modello di voce"><button type="button" data-modello="s3-pro">S3 Pro</button><button type="button" data-modello="drama-3">Drama 3</button></div>
+    <p id="che"></p>
+  </div>
+  <ol id="voci"></ol>
+  <form id="altra">
+    <label for="link">Un'altra voce di Fish Audio <a href="https://fish.audio/app/voice-library/?language=it" target="_blank" rel="noopener">Apri la libreria</a></label>
+    <input id="link" type="text" autocomplete="off" spellcheck="false" placeholder="Incolla qui il link della voce">
+    <button class="usa" type="submit">Usa questa</button>
+  </form>
+  <p id="stato" role="status">Il primo ascolto di una voce usa la tua chiave di Fish Audio, poi la registrazione resta sul Mac. Con «Usa questa» Ultron si riavvia con la voce nuova.</p>
+</main>
+<script>
+const PLAY = '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M5 2.6v12.8c0 .6.7 1 1.2.7l10-6.4c.5-.3.5-1 0-1.4l-10-6.4C5.7 1.6 5 2 5 2.6z"/></svg>';
+const PAUSA = '<svg viewBox="0 0 18 18" aria-hidden="true"><rect x="4" y="2.5" width="3.5" height="13" rx="1"/><rect x="10.5" y="2.5" width="3.5" height="13" rx="1"/></svg>';
+const $ = (id) => document.getElementById(id);
+const stile = getComputedStyle(document.documentElement);
+const colore = (n) => stile.getPropertyValue(n).trim();
+const CHE = { 's3-pro': 'Il modello di partenza. Costa 15 dollari per milione di caratteri.', 'drama-3': 'Più teatrale, con più pause. Costa 50 dollari per milione di caratteri.' };
+let righe = [], inUso = null, modelloInUso = 's3-pro', modello = 's3-pro', occupata = false;
+
+const PERCHE = { 401: 'Fish Audio non riconosce la chiave. Controlla FISH_AUDIO_API_KEY nel file .env.', 402: 'Il credito di Fish Audio è finito.', 429: 'Troppe richieste a Fish Audio. Riprova fra qualche secondo.' };
+const PIATTA = { onda: Array(120).fill(0), durata: 1 };
+const orecchio = new OfflineAudioContext(1, 1, 8000);
+
+// L'altezza della voce lungo la registrazione, letta dal suono vero.
+async function onda(suono, colonne = 120) {
+  const b = await orecchio.decodeAudioData(await suono.arrayBuffer()), punti = b.getChannelData(0), passo = Math.max(1, Math.floor(punti.length / colonne));
+  const valori = Array.from({ length: colonne }, (_, i) => {
+    let somma = 0;
+    for (let k = i * passo; k < (i + 1) * passo; k++) somma += (punti[k] || 0) ** 2;
+    return Math.sqrt(somma / passo);
+  });
+  const massimo = Math.max(...valori) || 1;
+  return { onda: valori.map((v) => (v / massimo) ** 0.7), durata: b.duration };
+}
+
+// La registrazione arriva al primo ascolto, intera: così si può saltare in un punto qualsiasi dell'onda.
+async function prendi(r, quale) {
+  if (r.prove[quale]) return true;
+  r.li.classList.add('arriva'); r.ascolta.disabled = true;
+  try {
+    const risposta = await fetch(r.voce.prove[quale]);
+    if (!risposta.ok) throw new Error(risposta.status);
+    const suono = await risposta.blob();
+    r.prove[quale] = { ...(await onda(suono)), suono: URL.createObjectURL(suono) };
+    if (quale === modello) mostra(r);
+    return true;
+  } catch (e) {
+    stato(PERCHE[e.message] || 'Non riesco a farti sentire questa voce. Riprova fra un momento.', true);
+    return false;
+  } finally { r.li.classList.remove('arriva'); r.ascolta.disabled = false; }
+}
+
+function mostra(r) {
+  const prova = r.prove[modello];
+  if (prova) { r.audio.src = prova.suono; r.durata.textContent = `${Math.round(prova.durata)} s`; }
+  else { r.audio.removeAttribute('src'); r.durata.textContent = ''; }
+  disegna(r);
+}
+
+function disegna(r) {
+  const { tela, audio } = r, prova = r.prove[modello] || PIATTA, d = devicePixelRatio || 1, w = tela.clientWidth, h = tela.clientHeight;
+  if (tela.width !== Math.round(w * d)) { tela.width = Math.round(w * d); tela.height = Math.round(h * d); }
+  const c = tela.getContext('2d'), n = Math.min(prova.onda.length, Math.floor(w / 5)), fin = (audio.currentTime || 0) / prova.durata;
+  c.setTransform(d, 0, 0, d, 0, 0);
+  c.clearRect(0, 0, w, h);
+  for (let i = 0; i < n; i++) {
+    const v = prova.onda[Math.floor(i * prova.onda.length / n)], alta = Math.max(2, v * (h - 4)), x = i * w / n;
+    c.fillStyle = i / n < fin ? colore('--accento') : '#55585f';
+    c.beginPath(); c.roundRect(x, (h - alta) / 2, 3, alta, 1.5); c.fill();
+  }
+}
+
+function anima(r) {
+  disegna(r);
+  if (!r.audio.paused) requestAnimationFrame(() => anima(r));
+}
+
+async function suona(r, da) {
+  righe.filter((a) => a !== r).forEach((a) => { a.audio.pause(); a.audio.currentTime = 0; disegna(a); });
+  if (da === undefined && !r.audio.paused) return r.audio.pause();
+  const quale = modello;
+  if (!(await prendi(r, quale)) || quale !== modello) return;
+  if (da !== undefined) r.audio.currentTime = da * r.prove[modello].durata;
+  r.audio.play();
+}
+
+function segna() {
+  righe.forEach((r, i) => {
+    const attiva = i === inUso && modello === modelloInUso;
+    r.usa.textContent = attiva ? 'In uso' : 'Usa questa';
+    r.usa.classList.toggle('attiva', attiva);
+    r.usa.disabled = attiva || occupata;
+  });
+  const manda = $('altra').querySelector('button');
+  manda.textContent = 'Usa questa';
+  manda.disabled = occupata;
+}
+
+function stato(testo, male) { $('stato').textContent = testo; $('stato').classList.toggle('male', !!male); }
+
+async function usa(scelta, bottone) {
+  righe.forEach((r) => r.audio.pause());
+  occupata = true; segna();
+  bottone.textContent = 'Riavvio';
+  stato('Riavvio Ultron con la voce nuova. Ci mette qualche secondo.');
+  try {
+    const risposta = await fetch('/usa', { method: 'POST', body: `${modello} ${scelta}` });
+    if (!risposta.ok) throw new Error(risposta.status);
+    const esito = await risposta.json();
+    inUso = esito.in_uso; modelloInUso = esito.modello;
+    if (esito.acceso) stato(`Fatto. Ultron parla con la voce «${esito.nome}».${esito.italiana ? '' : " Su Fish Audio non è segnata come italiana: ascoltala, può avere l'accento."}`);
+    else stato('La voce è salvata, ma Ultron non è ripartito. Aprilo da «Avvia Ultron».', true);
+  } catch (e) {
+    if (e.message === '400') stato('Non trovo una voce in quel link. Aprila su Fish Audio e copia l\'indirizzo della sua pagina.', true);
+    else stato('Non sono riuscito a cambiare la voce. Riprova fra un momento.', true);
+  }
+  occupata = false; segna();
+}
+
+$('altra').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const link = $('link').value.trim();
+  if (link) usa(link, e.submitter || $('altra').querySelector('button'));
+});
+
+// Cambia modello: le stesse voci, un'altra registrazione.
+function cambia(quale) {
+  modello = quale;
+  document.querySelectorAll('.gruppo button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.modello === quale)));
+  $('che').textContent = CHE[quale];
+  righe.forEach((r) => {
+    r.audio.pause();
+    mostra(r);
+  });
+  segna();
+}
+document.querySelectorAll('.gruppo button').forEach((b) => b.addEventListener('click', () => cambia(b.dataset.modello)));
+
+fetch('/voci').then((r) => r.json()).then(({ voci, in_uso, nome, modello: scelto }) => {
+  inUso = in_uso; modelloInUso = scelto;
+  righe = voci.map((voce, i) => {
+    const li = document.createElement('li');
+    li.innerHTML = `<button class="ascolta"></button><div><div class="nome"></div><div class="tipo"></div></div><canvas></canvas><span class="durata"></span><button class="usa"></button>`;
+    const [ascolta, , tela, durata, bottone] = li.children;
+    li.querySelector('.nome').textContent = `${i + 1}. ${voce.nome}`;
+    li.querySelector('.tipo').textContent = voce.tipo;
+    const audio = new Audio(), r = { voce, audio, li, ascolta, tela, durata, usa: bottone, prove: {} };
+    const icona = () => { ascolta.innerHTML = audio.paused ? PLAY : PAUSA; ascolta.setAttribute('aria-label', `${audio.paused ? 'Ascolta' : 'Ferma'} ${voce.nome}`); li.classList.toggle('suona', !audio.paused); };
+    audio.addEventListener('play', () => { icona(); anima(r); });
+    audio.addEventListener('pause', icona);
+    audio.addEventListener('ended', () => { audio.currentTime = 0; icona(); disegna(r); });
+    ascolta.addEventListener('click', () => suona(r));
+    tela.addEventListener('click', (e) => suona(r, e.offsetX / tela.clientWidth));
+    bottone.addEventListener('click', () => usa(i, bottone));
+    icona();
+    $('voci').append(li);
+    return r;
+  });
+  cambia(scelto);
+  if (in_uso === null) stato(`Adesso parla con la voce «${nome}».`);
+  addEventListener('resize', () => righe.forEach(disegna));
+}).catch(() => stato('La pagina non trova le voci. Riaprila da «Scegli la voce».', true));
+</script>
+</html>

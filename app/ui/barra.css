@@ -1,0 +1,90 @@
+:root {
+  --fondo: #17181b;
+  --rialzo: #26282c;
+  --rialzo-2: #303338;
+  --bordo: rgb(236 237 239 / 9%);
+  --testo: #ecedef;
+  --secondo: #a3a6ad;
+  --terzo: #8a8d96;
+  --curva: cubic-bezier(.2, 0, 0, 1);
+  --molla: cubic-bezier(.22, 1, .36, 1);
+  --accento: #ef4444;
+  /* Le misure della telecamera arrivano dall'app. Senza, c'è una linguetta in alto. */
+  --tacca: 0px;
+  --alta: 32px;
+}
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; background: transparent; overflow: hidden; }
+body { font: 400 14px/20px -apple-system, "SF Pro Text", system-ui, sans-serif; color: var(--testo); -webkit-user-select: none; user-select: none; cursor: default; -webkit-font-smoothing: antialiased; }
+svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+button { padding: 0; border: 0; font: inherit; color: var(--secondo); background: none; transition: background-color 120ms var(--curva), color 120ms var(--curva), transform 120ms var(--curva); }
+button:focus-visible { outline: 2px solid var(--testo); outline-offset: 2px; }
+
+/* A riposo: il nero della telecamera continua di poco a sinistra e lì dentro sta l'iride. */
+#occhio { position: absolute; top: 0; left: calc(50% - var(--tacca) / 2 - 32px); width: 44px; height: var(--alta); padding-left: 8px; background: #000; border-radius: 0 0 0 10px; }
+html:not([data-tacca]) #occhio { visibility: hidden; }
+#occhio canvas { display: block; width: 20px; height: 20px; }
+[data-tacca="no"] #occhio { left: calc(50% - 22px); width: 44px; padding-left: 12px; border-radius: 0 0 12px 12px; }
+
+/* In uso: la capsula esce da sotto la telecamera. */
+.ombra { position: absolute; top: calc(var(--alta) + 8px); left: 50%; width: 400px; margin-left: -200px; transform-origin: 50% 0; filter: drop-shadow(0 2px 6px rgb(0 0 0 / 32%)); transition: transform 320ms var(--molla), opacity 160ms ease-out; }
+[data-forma="chiusa"] .ombra { opacity: 0; transform: translateY(-36px) scale(.5, .6); pointer-events: none; transition: transform 220ms var(--curva), opacity 140ms ease-in; }
+.capsula { position: relative; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 7px 8px 7px 9px; background: var(--fondo); border-radius: 24px; clip-path: inset(0 0 round 24px); transition: clip-path 320ms var(--molla); }
+.capsula::after { content: ""; position: absolute; inset: 0; border: 1px solid var(--bordo); border-radius: inherit; pointer-events: none; }
+#iride { flex: none; width: 32px; height: 32px; transition: transform 320ms var(--molla); }
+.capsula > .centro, .capsula > .tondo { transition: opacity 160ms ease-out, background-color 120ms var(--curva), color 120ms var(--curva), transform 120ms var(--curva); }
+/* Ascolta e nessuno parla: resta solo l'iride. */
+[data-forma="piccola"] .capsula { clip-path: inset(0 172px round 24px); }
+[data-forma="piccola"] .capsula::after { opacity: 0; }
+[data-forma="piccola"] #iride { transform: translateX(175px); }
+[data-forma="piccola"] .capsula > .centro, [data-forma="piccola"] .capsula > .tondo { opacity: 0; pointer-events: none; }
+.centro { flex: 1; min-width: 0; }
+#campo { display: block; width: 100%; height: 32px; padding: 0; border: 0; outline: 0; background: none; font: inherit; font-size: 15px; color: var(--testo); -webkit-user-select: text; user-select: text; caret-color: var(--accento); }
+#campo::placeholder { color: var(--terzo); }
+#testo { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; padding: 6px 0; text-wrap: pretty; }
+#testo.detto { color: var(--secondo); }
+#nota { overflow: hidden; margin-top: -4px; padding-bottom: 6px; font-size: 12px; line-height: 16px; color: var(--terzo); white-space: nowrap; text-overflow: ellipsis; }
+.tondo { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 16px; }
+.tondo + .tondo { margin-left: -6px; }
+.tondo:active, .tassello:active, .voce button:active, footer button:active, .azioni button:active { transform: scale(.96); }
+.tondo:hover, .tondo.sopra { color: var(--testo); background: var(--rialzo); }
+#microfono[aria-pressed="true"] { color: var(--accento); }
+.fermo, .fermo:hover { color: var(--fondo); background: var(--testo); }
+#apri svg { transition: transform 240ms var(--curva); }
+#apri[aria-expanded="true"] svg { transform: rotate(180deg); }
+.azioni { display: flex; gap: 8px; padding: 4px 0 8px; }
+.azioni button { height: 32px; padding: 0 14px; border-radius: 16px; font-weight: 500; font-size: 13px; }
+.pieno { color: var(--fondo); background: var(--testo); }
+.vuoto { background: var(--rialzo); }
+
+/* Il centro di controllo scende dalla capsula. */
+.controllo { position: absolute; left: 50%; top: 0; width: 400px; max-height: 480px; margin-left: -200px; display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--fondo); border-radius: 24px; box-shadow: inset 0 0 0 1px var(--bordo), 0 12px 32px rgb(0 0 0 / 32%); transform-origin: 50% 0; opacity: 0; transform: translateY(-12px) scale(.96); pointer-events: none; transition: opacity 140ms ease-in, transform 200ms var(--curva); }
+[data-centro="aperto"] .controllo { opacity: 1; transform: none; pointer-events: auto; transition: opacity 160ms ease-out, transform 320ms var(--molla); }
+.tasselli { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.controllo b { font-weight: 500; color: inherit; }
+.controllo span { font-size: 12px; line-height: 16px; color: var(--terzo); }
+.tassello { display: grid; grid-template-columns: 32px 1fr; column-gap: 10px; align-items: center; height: 56px; padding: 0 12px; background: var(--rialzo); border-radius: 16px; text-align: left; color: var(--testo); }
+.tassello:hover { background: var(--rialzo-2); }
+.tassello i { grid-row: 1 / 3; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 16px; background: #3a3d43; color: var(--secondo); transition: background-color 160ms var(--curva), color 160ms var(--curva); }
+.tassello[aria-pressed="true"] i { background: var(--testo); color: var(--fondo); }
+.tassello b { align-self: end; line-height: 18px; }
+.tassello span { align-self: start; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.elenchi { flex: 0 1 auto; min-height: 0; overflow-y: auto; padding: 0 4px; scrollbar-width: none; }
+.elenchi::-webkit-scrollbar { display: none; }
+.elenchi h2 { padding: 8px 8px 4px; font: 500 12px/16px -apple-system, "SF Pro Text", system-ui, sans-serif; color: var(--terzo); }
+.voce { display: flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 4px 0 8px; border-radius: 10px; }
+.voce:hover { background: var(--rialzo); }
+.voce p { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.conto p { color: var(--secondo); }
+.voce button { display: grid; flex: none; place-items: center; width: 24px; height: 24px; border-radius: 8px; color: var(--terzo); }
+.voce button:hover { color: var(--testo); background: var(--rialzo-2); }
+.voce svg { width: 14px; height: 14px; }
+.vuota { padding: 4px 8px 8px; font-size: 13px; line-height: 18px; color: var(--terzo); text-wrap: pretty; }
+footer { display: flex; align-items: center; justify-content: space-between; padding: 0 4px; }
+footer button { height: 28px; padding: 0 8px; border-radius: 8px; font-size: 13px; }
+footer button:hover { color: var(--testo); background: var(--rialzo); }
+@media (prefers-reduced-motion: reduce) {
+  .ombra, .controllo, [data-forma="chiusa"] .ombra { transform: none; transition: opacity 160ms ease-out; }
+  .capsula, #iride, button, #apri svg { transition: none; }
+}

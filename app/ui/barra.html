@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="it" data-stato="avvio" data-forma="chiusa">
+<head>
+<meta charset="utf-8">
+<title>Ultron</title>
+<link rel="stylesheet" href="barra.css">
+</head>
+<body>
+<button type="button" id="occhio" aria-label="Apri il centro di controllo" aria-expanded="false"><canvas id="iride-piccola" width="40" height="40" aria-hidden="true"></canvas></button>
+
+<div class="ombra" id="ombra">
+<main class="capsula" id="capsula">
+  <canvas id="iride" width="64" height="64" aria-hidden="true"></canvas>
+  <div class="centro">
+    <form id="modulo"><input id="campo" type="text" autocomplete="off" spellcheck="false" aria-label="Scrivi una richiesta" placeholder="Mi sto avviando"></form>
+    <p id="testo" role="status" aria-live="polite" hidden></p>
+    <p id="nota" hidden></p>
+    <div class="azioni" id="domanda" hidden>
+      <button type="button" class="pieno" id="si">Procedi</button>
+      <button type="button" class="vuoto" id="no">Annulla</button>
+    </div>
+  </div>
+  <button type="button" class="tondo" id="microfono" aria-pressed="false" aria-label="Microfono" title="Microfono">
+    <svg viewBox="0 0 18 18"><rect x="6.5" y="2" width="5" height="8.5" rx="2.5"/><path d="M3.75 8.5a5.25 5.25 0 0 0 10.5 0M9 13.75V16"/></svg>
+  </button>
+  <button type="button" class="tondo fermo" id="stop" aria-label="Fermati" title="Fermati" hidden><svg viewBox="0 0 18 18"><rect x="5" y="5" width="8" height="8" rx="2" fill="currentColor" stroke="none"/></svg></button>
+  <button type="button" class="tondo" id="apri" aria-expanded="false" aria-controls="controllo" aria-label="Centro di controllo" title="Centro di controllo">
+    <svg viewBox="0 0 18 18"><path d="M5 7.25 9 11.25l4-4"/></svg>
+  </button>
+</main>
+</div>
+
+<section class="controllo" id="controllo" aria-label="Centro di controllo" inert>
+  <div class="tasselli">
+    <button type="button" class="tassello" id="t-microfono" aria-pressed="false">
+      <i><svg viewBox="0 0 18 18"><rect x="6.5" y="2" width="5" height="8.5" rx="2.5"/><path d="M3.75 8.5a5.25 5.25 0 0 0 10.5 0M9 13.75V16"/></svg></i>
+      <b>Microfono</b><span>Spento</span>
+    </button>
+    <button type="button" class="tassello" id="t-voce" aria-pressed="true">
+      <i><svg viewBox="0 0 18 18"><path d="M8.5 3.5 5.25 6.25H2.75v5.5h2.5L8.5 14.5zM11.5 6.75a3.2 3.2 0 0 1 0 4.5M13.5 4.75a6 6 0 0 1 0 8.5"/></svg></i>
+      <b>Voce</b><span>Accesa</span>
+    </button>
+    <button type="button" class="tassello" id="t-posta" aria-pressed="false">
+      <i><svg viewBox="0 0 18 18"><rect x="2.5" y="4" width="13" height="10" rx="2"/><path d="m3 5.5 6 4.5 6-4.5"/></svg></i>
+      <b>Mail e agenda</b><span>Si collega</span>
+    </button>
+    <button type="button" class="tassello" id="t-decisione" aria-pressed="false">
+      <i><svg viewBox="0 0 18 18"><path d="m4 3.5 4 10.5 1.75-4.5L14.25 7.75z"/></svg></i>
+      <b>Decision 2</b><span>Controllo</span>
+    </button>
+  </div>
+  <div class="elenchi" id="elenchi"></div>
+  <footer>
+    <button type="button" id="cambia-voce">Cambia voce</button>
+    <span id="aiuto">Premi \ due volte per parlare</span>
+    <button type="button" id="esci">Esci</button>
+  </footer>
+</section>
+<script src="barra.js"></script>
+</body>
+</html>
