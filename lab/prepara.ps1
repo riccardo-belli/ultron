@@ -14,3 +14,4 @@ $f = 'C:\Program Files\Mozilla Firefox\distribution'; New-Item -ItemType Directo
 '{"policies":{"SkipTermsOfUse":true,"DontCheckDefaultBrowser":true,"OverrideFirstRunPage":"","TranslateEnabled":false,"DisableTelemetry":true}}' | Out-File "$f\policies.json" -Encoding ascii
 $c = "$env:LOCALAPPDATA\Google\Chrome\User Data"; New-Item -ItemType Directory $c -Force | Out-Null; New-Item "$c\First Run" -ItemType File -Force | Out-Null
 '{"distribution":{"skip_first_run_ui":true,"show_welcome_page":false,"import_bookmarks":false},"browser":{"has_seen_welcome_page":true}}' | Out-File 'C:\Program Files\Google\Chrome\Application\initial_preferences' -Encoding ascii
+New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Force | Out-Null; New-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' DisablePrivacyExperience -Value 1 -PropertyType DWord -Force | Out-Null

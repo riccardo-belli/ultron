@@ -1,0 +1,12 @@
+[{"pausa": 1500},
+ {"di": "Apri il blocco note", "app": "Notepad"},
+ {"di": "Scrivi una nota: comprare il caffè", "app": "Notepad", "pausa": 1500},
+ {"di": "Apri la calcolatrice", "app": "Calculator"},
+ {"di": "Chi sei?", "pausa": 1500},
+ {"di": "Disegnami una casa su Paint", "app": "Paint", "pausa": 2500},
+ {"di": "Apri i download", "app": "File Explorer", "pausa": 1000},
+ {"di": "Vai su wikipedia.org", "url": "wikipedia.org", "pausa": 1500},
+ {"di": "Scorri giù", "pausa": 1000},
+ {"di": "Alza il volume"},
+ {"di": "Chiudi la calcolatrice"},
+ {"di": "Mostrami il desktop"}]
