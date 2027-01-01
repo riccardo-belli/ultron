@@ -133,7 +133,7 @@ struct Line {
 
 impl Line {
     fn open() -> Result<Self> {
-        let device = cpal::default_host().default_output_device().ok_or_else(|| anyhow!("no default output"))?;
+        let device = crate::sound_host().default_output_device().ok_or_else(|| anyhow!("no default output"))?;
         let config = device.default_output_config()?;
         let (format, config) = (config.sample_format(), cpal::StreamConfig::from(config));
         let voice: Arc<Mutex<Option<Voice>>> = Arc::default();
@@ -176,7 +176,7 @@ impl Line {
     /// Still the output chosen in the system, and still there.
     fn is_current(&self) -> bool {
         !self.broken.load(SeqCst)
-            && cpal::default_host().default_output_device().and_then(|device| device.name().ok()).is_some_and(|name| name == self.device)
+            && crate::sound_host().default_output_device().and_then(|device| device.name().ok()).is_some_and(|name| name == self.device)
     }
 
     fn play(&self, order: Order) {
@@ -423,7 +423,7 @@ mod tests {
         let (end, took) = wait(&output.start(&second, 0.).unwrap());
         if let Err(error) = end {
             println!("no sound card here: {error}");
-            assert!(cpal::default_host().default_output_device().is_none(), "{error}");
+            assert!(crate::sound_host().default_output_device().is_none(), "{error}");
             return;
         }
         println!("first phrase {took:?}");
